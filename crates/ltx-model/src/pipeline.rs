@@ -1,0 +1,347 @@
+//! One LTX-2.5 clip: `LTX2ConditionPipeline.__call__` with guidance off
+//! (the distilled recipe strobe runs), on any [`Backend`].
+//!
+//! The prompt arrives already encoded ([`TextContext`]: Gemma 4 + the
+//! connectors live in `ltx-text`), so a chained stream encodes it once.
+//! Frame conditions are VAE-encoded, normalised and either overwrite the
+//! first latent frames (index 0, strobe's continuation) or are appended as
+//! keyframe tokens; the denoising loop gives conditioned tokens the timestep
+//! `t·(1 − mask)` and blends their `x0` back to the clean latents, as the
+//! reference does. Noise comes from [`Rng`], so a seed reproduces a clip
+//! here but not torch's sample for the same seed.
+
+use crate::audio_vae::AudioVae;
+use crate::connectors::TextContext;
+use crate::dit::{DitInputs, LtxDit};
+use crate::vae::{VideoVae, Vol};
+use crate::vocoder::Vocoder;
+use ltx_core::{
+    Backend, Error, Result,
+    chain::Frames,
+    plan::{Condition, ConditionPlan, Geometry, PlacedCondition},
+    rng::Rng,
+    schedule::{Schedule, TIMESTEP_SCALE},
+    stitch::Audio,
+};
+
+/// A frame condition: `frames` (any size; resized to cover the canvas and
+/// centre-cropped like `preprocess_conditions`) at latent `index`.
+pub struct FrameCondition {
+    pub frames: Frames,
+    pub index: isize,
+    pub strength: f32,
+}
+
+pub struct Request {
+    pub geometry: Geometry,
+    pub schedule: Schedule,
+    pub seed: u64,
+    pub conditions: Vec<FrameCondition>,
+    /// Generate and decode the soundtrack.
+    pub audio: bool,
+    /// Replaces the [`Rng`] draws (parity with a reference run): the packed
+    /// video noise `[tokens, in_channels]` (keyframe tokens included) and
+    /// the packed audio noise `[audio_frames, audio_in_channels]`.
+    pub noise: Option<(Vec<f32>, Vec<f32>)>,
+}
+
+pub struct Output {
+    pub frames: Frames,
+    /// `[2, samples]` at the vocoder's output rate.
+    pub audio: Option<Audio>,
+    pub sample_rate: usize,
+}
+
+/// Per-stage wall time, seconds.
+#[derive(Debug, Clone, Default)]
+pub struct Timings {
+    pub encode_s: f64,
+    pub steps_s: Vec<f64>,
+    pub decode_s: f64,
+    pub audio_s: f64,
+}
+
+pub struct Pipeline<B: Backend> {
+    pub dit: LtxDit<B>,
+    pub vae: VideoVae<B>,
+    pub audio_vae: Option<AudioVae<B>>,
+    pub vocoder: Option<Vocoder<B>>,
+}
+
+/// Bilinear resize (`align_corners=False`, no antialias, as
+/// `F.interpolate`) to cover `w × h`, then centre crop, into `[3, F, h, w]`
+/// in `[-1, 1]` (`pixels / 127.5 − 1`).
+pub fn condition_pixels(f: &Frames, w: usize, h: usize, keep: usize) -> Vec<f32> {
+    let scale = (h as f64 / f.h as f64).max(w as f64 / f.w as f64);
+    let (nh, nw) = (
+        (f.h as f64 * scale).ceil() as usize,
+        (f.w as f64 * scale).ceil() as usize,
+    );
+    let (top, left) = ((nh - h) / 2, (nw - w) / 2);
+    let src_coord = |o: usize, n: usize, s: usize| {
+        // align_corners=False: x_src = (x + 0.5)·(s/n) − 0.5, clamped at 0.
+        let x = ((o as f64 + 0.5) * (s as f64 / n as f64) - 0.5).max(0.0);
+        let x0 = (x.floor() as usize).min(s - 1);
+        let x1 = (x0 + 1).min(s - 1);
+        (x0, x1, (x - x0 as f64) as f32)
+    };
+    let mut out = vec![0f32; 3 * keep * h * w];
+    for t in 0..keep {
+        let fr = f.frame(t);
+        for y in 0..h {
+            let (y0, y1, wy) = src_coord(y + top, nh, f.h);
+            for x in 0..w {
+                let (x0, x1, wx) = src_coord(x + left, nw, f.w);
+                for c in 0..3 {
+                    let p = |yy: usize, xx: usize| fr[(yy * f.w + xx) * 3 + c] as f32;
+                    let top_v = p(y0, x0) * (1.0 - wx) + p(y0, x1) * wx;
+                    let bot_v = p(y1, x0) * (1.0 - wx) + p(y1, x1) * wx;
+                    let v = top_v * (1.0 - wy) + bot_v * wy;
+                    out[((c * keep + t) * h + y) * w + x] = v / 127.5 - 1.0;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `_prepare_keyframe_coords`: an appended condition's patch boundaries
+/// (`[3][rows][2]`), placed at its pixel frame without the causal shift; a
+/// single-pixel-frame keyframe spans one pixel timestep.
+pub fn keyframe_coords(c: &PlacedCondition, lh: usize, lw: usize, scale: [usize; 3], fps: f32) -> Vec<f32> {
+    let n = c.latent_frames * lh * lw;
+    let mut out = vec![0f32; 6 * n];
+    for f in 0..c.latent_frames {
+        for y in 0..lh {
+            for x in 0..lw {
+                let r = (f * lh + y) * lw + x;
+                let starts = [f, y, x];
+                for d in 0..3 {
+                    let (mut s, mut e) = ((starts[d] * scale[d]) as f32, ((starts[d] + 1) * scale[d]) as f32);
+                    if d == 0 {
+                        s += c.pixel_frame_idx as f32;
+                        e = if c.pixel_frames == 1 { s + 1.0 } else { e + c.pixel_frame_idx as f32 };
+                        s /= fps;
+                        e /= fps;
+                    }
+                    out[(d * n + r) * 2] = s;
+                    out[(d * n + r) * 2 + 1] = e;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Two `[3][rows][2]` coordinate sets as one (rows of `a`, then `b`).
+pub fn concat_coords(a: &[f32], b: &[f32]) -> Vec<f32> {
+    let (na, nb) = (a.len() / 6, b.len() / 6);
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    for d in 0..3 {
+        out.extend_from_slice(&a[d * na * 2..(d + 1) * na * 2]);
+        out.extend_from_slice(&b[d * nb * 2..(d + 1) * nb * 2]);
+    }
+    out
+}
+
+/// Decoded `[3, F, H, W]` in `[-1, 1]` → u8 frames (`(x/2 + 0.5)` clamped,
+/// `·255 + 0.5` truncated, as strobe's `to_uint8_frames`).
+pub fn to_frames(x: &[f32], f: usize, h: usize, w: usize) -> Frames {
+    let mut data = vec![0u8; f * h * w * 3];
+    for c in 0..3 {
+        for t in 0..f {
+            for i in 0..h * w {
+                let v = (x[(c * f + t) * h * w + i] * 0.5 + 0.5).clamp(0.0, 1.0);
+                data[(t * h * w + i) * 3 + c] = (v * 255.0 + 0.5) as u8;
+            }
+        }
+    }
+    Frames::new(f, h, w, data)
+}
+
+impl<B: Backend> Pipeline<B> {
+    /// One clip. `on_step(i, n)` is called after each denoising step.
+    pub fn generate(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        req: &Request,
+        timings: &mut Timings,
+        on_step: &mut dyn FnMut(usize, usize),
+    ) -> Result<Output> {
+        let g = &req.geometry;
+        let cfg = &self.dit.cfg;
+        let lc = cfg.in_channels;
+        if self.vae.cfg.latent_channels != lc {
+            return Err(Error::Config(format!(
+                "VAE latent {} vs DiT in_channels {lc}",
+                self.vae.cfg.latent_channels
+            )));
+        }
+        let (lf, lh, lw) = (
+            (g.frames - 1) / self.vae.cfg.temporal_ratio() + 1,
+            g.height / self.vae.cfg.spatial_ratio(),
+            g.width / self.vae.cfg.spatial_ratio(),
+        );
+        let per_frame = lh * lw;
+        let plan = ConditionPlan::new(
+            g,
+            &req
+                .conditions
+                .iter()
+                .map(|c| Condition {
+                    frames: c.frames.t,
+                    index: c.index,
+                    strength: c.strength,
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        if plan.base_tokens != lf * per_frame {
+            return Err(Error::Geometry("the VAE's compression is not LTX's 8×32×32".into()));
+        }
+        let n = plan.tokens();
+
+        // 1. Conditions: encode, normalise, pack `[tokens, lc]`.
+        let t0 = std::time::Instant::now();
+        let mut clean = vec![0f32; n * lc];
+        let mut placed = plan.conditions.iter();
+        for c in &req.conditions {
+            let idx = if c.index < 0 { c.index.rem_euclid(lf as isize) as usize } else { c.index as usize };
+            if idx >= lf {
+                continue;
+            }
+            let p = placed.next().expect("one placement per kept condition");
+            let px = condition_pixels(&c.frames, g.width, g.height, p.pixel_frames);
+            let x = Vol {
+                buf: be.upload(&px),
+                c: 3,
+                t: p.pixel_frames,
+                h: g.height,
+                w: g.width,
+            };
+            let z = self.vae.encode(be, &x)?;
+            let inner = z.t * z.h * z.w;
+            self.vae.normalize(be, &z.buf, inner);
+            let rows = be.alloc(inner * lc);
+            be.patchify(&z.buf, lc, z.t, z.h, z.w, (1, 1, 1), &rows, 0);
+            let rows = be.download(&rows);
+            clean[p.token_offset * lc..(p.token_offset + p.tokens) * lc].copy_from_slice(&rows[..p.tokens * lc]);
+        }
+        timings.encode_s = t0.elapsed().as_secs_f64();
+
+        // 2. Initial state: `noise·(1 − m)·σ0 + clean·(1 − (1 − m)·σ0)`.
+        let mut rng = Rng::new(req.seed);
+        let sigma0 = req.schedule.sigmas[0];
+        let (noise, audio_noise) = match &req.noise {
+            Some((v, a)) => {
+                if v.len() != n * lc || a.len() != g.audio_frames() * cfg.audio_in_channels {
+                    return Err(Error::Config("supplied noise has the wrong shape".into()));
+                }
+                (v.clone(), a.clone())
+            }
+            None => (rng.normal(n * lc), rng.normal(g.audio_frames() * cfg.audio_in_channels)),
+        };
+        let mut x: Vec<f32> = (0..n * lc)
+            .map(|i| {
+                let s = (1.0 - plan.mask[i / lc]) * sigma0;
+                noise[i] * s + clean[i] * (1.0 - s)
+            })
+            .collect();
+        let na = g.audio_frames();
+        let la = cfg.audio_in_channels;
+        let mut xa = audio_noise;
+        for v in &mut xa {
+            *v *= sigma0;
+        }
+
+        // 3. Positions: the base grid, then any keyframe tokens.
+        let mut coords = cfg.video_coords(lf, lh, lw, g.fps);
+        for p in plan.conditions.iter().filter(|p| p.latent_index > 0) {
+            coords = concat_coords(&coords, &keyframe_coords(p, lh, lw, cfg.vae_scale_factors, g.fps));
+        }
+        let pos = self.dit.positions(be, &coords, &cfg.audio_coords(na));
+
+        // 4. Denoise.
+        let steps = req.schedule.steps();
+        for i in 0..steps {
+            let ts = std::time::Instant::now();
+            let (s, s_next) = req.schedule.step(i);
+            let t = s * TIMESTEP_SCALE;
+            let tv = plan.timesteps(t);
+            let (v_buf, a_buf) = (be.upload(&x), be.upload(&xa));
+            let (vv, va) = self.dit.forward(
+                be,
+                &DitInputs {
+                    video: &v_buf,
+                    audio: &a_buf,
+                    ctx_video: &ctx.video,
+                    ctx_audio: &ctx.audio,
+                    text_rows: ctx.seq_len,
+                    audio_text_rows: ctx.seq_len,
+                    video_timestep: &tv,
+                    audio_timestep: &[t],
+                    sigma: t,
+                    audio_sigma: t,
+                    use_cross_timestep: true,
+                    isolate_modalities: false,
+                    keyframes: None,
+                    pos: &pos,
+                },
+            );
+            let (vv, va) = (be.download(&vv), be.download(&va));
+            // x0 = x − σ·v, blended to the clean latents on conditioned rows;
+            // back to a velocity, then Euler to σ'.
+            for r in 0..n {
+                let m = plan.mask[r];
+                for j in r * lc..(r + 1) * lc {
+                    let x0 = (x[j] - s * vv[j]) * (1.0 - m) + clean[j] * m;
+                    let v = (x[j] - x0) / s;
+                    x[j] += (s_next - s) * v;
+                }
+            }
+            for (xj, vj) in xa.iter_mut().zip(&va[..na * la]) {
+                *xj += (s_next - s) * vj;
+            }
+            timings.steps_s.push(ts.elapsed().as_secs_f64());
+            on_step(i + 1, steps);
+        }
+
+        // 5. Decode the base tokens.
+        let td = std::time::Instant::now();
+        let rows = be.upload(&x[..plan.base_tokens * lc]);
+        let z = be.alloc(lc * plan.base_tokens);
+        be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
+        self.vae.denormalize(be, &z, plan.base_tokens);
+        let px = self.vae.decode(
+            be,
+            &Vol {
+                buf: z,
+                c: lc,
+                t: lf,
+                h: lh,
+                w: lw,
+            },
+        )?;
+        let frames = to_frames(&be.download(&px.buf), px.t, px.h, px.w);
+        timings.decode_s = td.elapsed().as_secs_f64();
+
+        // 6. The soundtrack.
+        let ta = std::time::Instant::now();
+        let (audio, sample_rate) = match (&self.audio_vae, &self.vocoder, req.audio) {
+            (Some(avae), Some(voc), true) => {
+                let (mel, mf) = avae.decode_packed(be, &be.upload(&xa), na);
+                let (wave, ns) = voc.forward(be, &mel, mf);
+                let ch = voc.cfg.vocoder.out_channels;
+                let w = be.download(&wave);
+                (Some(Audio::new(ch, w[..ch * ns].to_vec())), voc.cfg.output_sampling_rate)
+            }
+            _ => (None, 0),
+        };
+        timings.audio_s = ta.elapsed().as_secs_f64();
+        Ok(Output {
+            frames,
+            audio,
+            sample_rate,
+        })
+    }
+}
