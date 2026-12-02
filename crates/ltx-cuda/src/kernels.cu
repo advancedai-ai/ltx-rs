@@ -3183,3 +3183,84 @@ extern "C" __global__ void fw_box_rows16(u64 g_, u64 p_, long n, int width, long
     box_rows_body<uint4>(g_, p_, n, width, rows, heads, cx, H, W, t0, y0, x0, ny, nx, sy, sx, goff, ghead,
                          grow_s, poff, pwin, phead, prow, scatter);
 }
+
+// ---- ltx text ----------------------------------------------------------------
+// fw_attn_wide: attention for head dims 128 < d <= 512 (Gemma 4's 256 / 512),
+// d a multiple of 4; the twin of attn_wide.wgsl. One 128-thread block per
+// (query row, head): the scaled query row in shared memory, one key per thread
+// per 128-key chunk, the chunk's max and sum reduced in shared memory (m and l
+// stay uniform across the block), thread t owning output channels 4t..4t+3.
+// GQA and the causal mask (j > i + sk - sq) as fw_attention; out [sq, heads*d].
+extern "C" __global__ void fw_attn_wide(u64 q_, u64 k_, u64 v_, u64 out_, int heads, int kv_heads, int sq, int sk, int d, int causal, float scale) {
+    __shared__ float4 qs[128];
+    __shared__ float ps[128];
+    __shared__ float red[128];
+    const bf16_t *q = (const bf16_t*)q_, *k = (const bf16_t*)k_, *v = (const bf16_t*)v_;
+    bf16_t* out = (bf16_t*)out_;
+    const int i = blockIdx.x, h = blockIdx.y, kh = h / (heads / kv_heads), t = threadIdx.x;
+    const int d4 = d / 4;
+    const long qb = ((long)h * sq + i) * d;
+    qs[t] = t < d4 ? make_float4(ld(q, qb + 4 * t) * scale, ld(q, qb + 4 * t + 1) * scale,
+                                 ld(q, qb + 4 * t + 2) * scale, ld(q, qb + 4 * t + 3) * scale)
+                   : make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const int limit = causal ? min(sk, i + 1 + sk - sq) : sk;
+    float m = -3.0e38f, l = 0.0f;
+    float4 acc = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    __syncthreads();
+    for (int j0 = 0; j0 < limit; j0 += 128) {
+        const int j = j0 + t;
+        float s = -3.0e38f;
+        if (j < limit) {
+            const long kb = ((long)kh * sk + j) * d;
+            float sc = 0.0f;
+            for (int c = 0; c < d4; ++c) {
+                const float4 qv = qs[c];
+                sc = fmaf(qv.x, ld(k, kb + 4 * c), sc);
+                sc = fmaf(qv.y, ld(k, kb + 4 * c + 1), sc);
+                sc = fmaf(qv.z, ld(k, kb + 4 * c + 2), sc);
+                sc = fmaf(qv.w, ld(k, kb + 4 * c + 3), sc);
+            }
+            s = sc;
+        }
+        red[t] = s;
+        __syncthreads();
+        for (int w = 64; w > 0; w >>= 1) {
+            if (t < w) red[t] = fmaxf(red[t], red[t + w]);
+            __syncthreads();
+        }
+        const float mt = fmaxf(m, red[0]);
+        __syncthreads();
+        const float pj = j < limit ? __expf(s - mt) : 0.0f;
+        ps[t] = pj;
+        red[t] = pj;
+        __syncthreads();
+        for (int w = 64; w > 0; w >>= 1) {
+            if (t < w) red[t] += red[t + w];
+            __syncthreads();
+        }
+        const float corr = __expf(m - mt);
+        l = l * corr + red[0];
+        m = mt;
+        acc.x *= corr; acc.y *= corr; acc.z *= corr; acc.w *= corr;
+        const int nk = min(128, limit - j0);
+        if (t < d4) {
+            for (int jj = 0; jj < nk; ++jj) {
+                const long vb = ((long)kh * sk + j0 + jj) * d + 4 * t;
+                const float p = ps[jj];
+                acc.x = fmaf(p, ld(v, vb), acc.x);
+                acc.y = fmaf(p, ld(v, vb + 1), acc.y);
+                acc.z = fmaf(p, ld(v, vb + 2), acc.z);
+                acc.w = fmaf(p, ld(v, vb + 3), acc.w);
+            }
+        }
+        __syncthreads();
+    }
+    if (t < d4) {
+        const float inv = l > 0.0f ? 1.0f / l : 0.0f;
+        const long ob = ((long)i * heads + h) * d + 4 * t;
+        out[ob] = bf(acc.x * inv);
+        out[ob + 1] = bf(acc.y * inv);
+        out[ob + 2] = bf(acc.z * inv);
+        out[ob + 3] = bf(acc.w * inv);
+    }
+}

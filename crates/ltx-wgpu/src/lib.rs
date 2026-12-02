@@ -48,6 +48,7 @@ const CONV3D_DIRECT: &str = include_str!("shaders/conv3d_direct.wgsl");
 const CONV1D: &str = include_str!("shaders/conv1d.wgsl");
 const CONVT1D: &str = include_str!("shaders/convt1d.wgsl");
 const BOX_ROWS: &str = include_str!("shaders/box_rows.wgsl");
+const ATTN_WIDE: &str = include_str!("shaders/attn_wide.wgsl");
 
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
@@ -1695,7 +1696,11 @@ impl Backend for Wgpu {
         causal: bool,
         out: &GBuf,
     ) {
-        assert!(d <= 128, "attention kernel supports head_dim <= 128");
+        if d > 128 {
+            // ltx text: Gemma 4's 256 / 512-wide heads (`attn_wide.wgsl`).
+            self.attn_wide(q, k, v, heads, kv_heads, sq, sk, d, causal, out);
+            return;
+        }
         assert!(heads % kv_heads == 0);
         if self.flash_ok && d % 16 == 0 {
             self.flash(
@@ -2649,5 +2654,43 @@ impl<T> std::future::Future for OneRx<T> {
                 std::task::Poll::Pending
             }
         }
+    }
+}
+
+// ---- ltx text ----
+impl Wgpu {
+    /// [`Backend::attention`] for head dims 128 < d ≤ 512 (multiple of 4).
+    #[allow(clippy::too_many_arguments)]
+    fn attn_wide(
+        &self,
+        q: &GBuf,
+        k: &GBuf,
+        v: &GBuf,
+        heads: usize,
+        kv_heads: usize,
+        sq: usize,
+        sk: usize,
+        d: usize,
+        causal: bool,
+        out: &GBuf,
+    ) {
+        assert!(d <= 512 && d.is_multiple_of(4), "attention supports head_dim <= 512");
+        assert!(heads.is_multiple_of(kv_heads));
+        assert!(sq as u32 <= MAX_DIM && heads as u32 <= MAX_DIM);
+        if sq == 0 {
+            return;
+        }
+        let pipe = self.pipeline("attn_wide", || ATTN_WIDE.to_string());
+        let p = [
+            heads as u32,
+            (heads / kv_heads) as u32,
+            sq as u32,
+            sk as u32,
+            d as u32,
+            (1.0 / (d as f32).sqrt()).to_bits(),
+            causal as u32,
+            0,
+        ];
+        self.dispatch(&pipe, &p, &[q, k, v, out], (sq as u32, heads as u32, 1));
     }
 }

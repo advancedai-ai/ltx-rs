@@ -335,6 +335,8 @@ struct Kernels {
     conv2d_mma: CudaFunction,
     conv3d: CudaFunction,
     conv3d_mma: CudaFunction,
+    // ---- ltx text ----
+    attn_wide: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -987,6 +989,8 @@ impl Cuda {
             conv2d_mma: get("fw_conv2d_mma")?,
             conv3d: get("fw_conv3d")?,
             conv3d_mma: get("fw_conv3d_mma")?,
+            // ---- ltx text ----
+            attn_wide: get("fw_attn_wide")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1332,7 +1336,7 @@ impl Cuda {
 
     fn kernel_name(&self, f: &CudaFunction) -> &'static str {
         let k = &self.f;
-        let all: [(&CudaFunction, &'static str); 82] = [
+        let all: &[(&CudaFunction, &'static str)] = &[
             (&k.bias_act, "bias_act"),
             (&k.swiglu, "swiglu"),
             (&k.gate_residual, "gate_residual"),
@@ -1415,6 +1419,8 @@ impl Cuda {
             (&k.conv2d_mma, "conv2d (mma)"),
             (&k.conv3d, "conv3d (scalar)"),
             (&k.conv3d_mma, "conv3d (mma)"),
+            // ---- ltx text ----
+            (&k.attn_wide, "attention (wide heads, d <= 512)"),
         ];
         all.iter()
             .find(|(g, _)| std::ptr::eq(*g, f))
@@ -3138,6 +3144,38 @@ impl Backend for Cuda {
         causal: bool,
         out: &CuBuf,
     ) {
+        if d > 128 {
+            // ltx text: Gemma 4's 256 / 512-wide heads (`fw_attn_wide`).
+            assert!(d <= 512 && d.is_multiple_of(4) && heads.is_multiple_of(kv_heads));
+            assert!(
+                heads * sq * d <= q.len
+                    && kv_heads * sk * d <= k.len
+                    && kv_heads * sk * d <= v.len
+                    && sq * heads * d <= out.len
+            );
+            if sq == 0 {
+                return;
+            }
+            self.launch(
+                &self.f.attn_wide,
+                (sq as u32, heads as u32, 1),
+                (128, 1, 1),
+                &[
+                    Arg::P(self.ptr(q)),
+                    Arg::P(self.ptr(k)),
+                    Arg::P(self.ptr(v)),
+                    Arg::P(self.ptr(out)),
+                    Arg::I(heads as i32),
+                    Arg::I(kv_heads as i32),
+                    Arg::I(sq as i32),
+                    Arg::I(sk as i32),
+                    Arg::I(d as i32),
+                    Arg::I(causal as i32),
+                    Arg::F(1.0 / (d as f32).sqrt()),
+                ],
+            );
+            return;
+        }
         assert!(d <= 128 && heads.is_multiple_of(kv_heads));
         assert!(
             heads * sq * d <= q.len
