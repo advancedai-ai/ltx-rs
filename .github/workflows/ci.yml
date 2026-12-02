@@ -1,6 +1,7 @@
 # CI for ltx-rs (forked from h3-rs's): the test contract of CLAUDE.md on hardware GitHub has (no GPU).
 #
-#   check   cargo check of every target.
+#   check   cargo check of every target, plus the `cuda` feature build of the
+#           `ltx` binary (cudarc loads the driver at run time).
 #   test    cargo test --workspace on lavapipe (mesa's CPU Vulkan driver):
 #           the CPU reference, the PyTorch-parity fixtures and the WebGPU
 #           conformance suite including the forced-64-KiB-binding pass. `CI=1` makes the wgpu
@@ -42,6 +43,8 @@ jobs:
           key: check
       - name: cargo check (every target, default features)
         run: cargo check --workspace --all-targets --locked
+      - name: cargo check (the CUDA build of the ltx binary)
+        run: cargo check -p ltx-cli --no-default-features --features cuda --locked
 
   test:
     runs-on: ubuntu-24.04
