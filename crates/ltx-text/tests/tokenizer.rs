@@ -40,3 +40,26 @@ fn tokenizer_matches_transformers() {
     // Right truncation at max_length, no BOS.
     assert_eq!(tok.encode(cases[0].0, 4).unwrap(), &cases[0].1[..4]);
 }
+
+/// Every key of `gemma::manifest(GemmaConfig::ltx25())` is in the real
+/// checkpoint's `text_encoder/model.safetensors.index.json` (66 KB; set
+/// `LTX_TEXT_ENCODER_INDEX`; skipped when absent), and nothing of the text
+/// path is left out.
+#[test]
+fn gemma_manifest_matches_the_released_index() {
+    let p = std::env::var_os("LTX_TEXT_ENCODER_INDEX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from("/tmp/claude-0/hf-ltx/text_encoder/model.safetensors.index.json")
+        });
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        eprintln!("skipped: {} is absent", p.display());
+        return;
+    };
+    let m = ltx_text::gemma::manifest(&ltx_text::GemmaConfig::ltx25());
+    for (name, _) in &m {
+        assert!(text.contains(&format!("\"{name}\"")), "`{name}` not in the index");
+    }
+    let lm_keys = text.matches("\"model.language_model.").count();
+    assert_eq!(lm_keys, m.len(), "the index has text-path keys the manifest lacks");
+}

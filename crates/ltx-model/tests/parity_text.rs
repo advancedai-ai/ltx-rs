@@ -61,3 +61,25 @@ fn parity_text_connectors() {
     }
     assert!(worst <= 2e-3, "connectors parity {worst:.3e} > 2e-3");
 }
+
+/// `connectors::manifest(ConnectorsConfig::ltx25())` against the released
+/// `connectors/diffusion_pytorch_model.safetensors` header (its JSON, 34 KB,
+/// read with a range request; set `LTX_CONNECTORS_HEADER`; skipped when
+/// absent): every key with its shape, and nothing more.
+#[test]
+fn connectors_manifest_matches_the_released_header() {
+    let p = std::env::var_os("LTX_CONNECTORS_HEADER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp/claude-0/hf-ltx/connectors/header.json"));
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        eprintln!("skipped: {} is absent", p.display());
+        return;
+    };
+    let m = ltx_model::connectors::manifest(&ConnectorsConfig::ltx25());
+    for (name, shape) in &m {
+        let dims: Vec<String> = shape.iter().map(|d| d.to_string()).collect();
+        let want = format!("\"{name}\":{{\"dtype\":\"BF16\",\"shape\":[{}]", dims.join(","));
+        assert!(text.contains(&want), "`{name}` {shape:?} not in the header");
+    }
+    assert_eq!(text.matches("\"data_offsets\"").count(), m.len());
+}
