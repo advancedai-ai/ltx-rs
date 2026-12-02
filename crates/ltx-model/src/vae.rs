@@ -28,9 +28,11 @@
 //! Peak memory at the released 832×480×121 decode is set by the last up
 //! block (128 channels × 121 × 120 × 208): its input, the padded norm, the
 //! conv output and the shortcut, ~4 × 0.77 GB in bf16. Diffusers' temporal /
-//! spatial tiling (`enable_tiling`, `use_framewise_decoding`) is not ported:
-//! the decoder is not causal, so no chunking reproduces the whole-volume
-//! output exactly, and the released pipeline decodes whole.
+//! spatial tiling (`enable_tiling`, `use_framewise_decoding`: overlapping
+//! tiles decoded separately and linearly blended, an approximation of the
+//! whole-volume output since the decoder is not causal) is not ported; the
+//! pipelines never enable it themselves. Porting it is host-side blending
+//! around [`VideoVae::decode`].
 
 use ltx_core::{
     Error, Result,
