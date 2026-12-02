@@ -168,7 +168,9 @@ impl VaeConfig {
             get(k)?
                 .as_array()
                 .and_then(|a| a.iter().map(|x| x.as_u64().map(|x| x as usize)).collect())
-                .ok_or_else(|| Error::Config(format!("vae config: `{k}` is not a list of integers")))
+                .ok_or_else(|| {
+                    Error::Config(format!("vae config: `{k}` is not a list of integers"))
+                })
         };
         let n_enc = list("layers_per_block")?.len();
         let n_dec = list("decoder_layers_per_block")?.len();
@@ -193,7 +195,9 @@ impl VaeConfig {
             match get(k)?.as_str() {
                 Some("zeros") => Ok(Pad::Zero),
                 Some("reflect") => Ok(Pad::Reflect),
-                o => Err(Error::Config(format!("vae config: `{k}` = {o:?} unsupported"))),
+                o => Err(Error::Config(format!(
+                    "vae config: `{k}` = {o:?} unsupported"
+                ))),
             }
         };
         let flt = |k: &str| -> Result<f32> {
@@ -213,7 +217,9 @@ impl VaeConfig {
             ));
         }
         if let Some(types) = v.get("down_block_types").and_then(|x| x.as_array())
-            && types.iter().any(|t| t.as_str() != Some("LTX2VideoDownBlock3D"))
+            && types
+                .iter()
+                .any(|t| t.as_str() != Some("LTX2VideoDownBlock3D"))
         {
             return Err(Error::Config(format!(
                 "vae config: down_block_types {types:?} unsupported"
@@ -290,7 +296,13 @@ impl VaeConfig {
             }
         }
         e.mid.iter().for_each(|r| resnet(&mut m, r));
-        conv(&mut m, "encoder.conv_out.conv", e.conv_out.1, e.conv_out.0, 3);
+        conv(
+            &mut m,
+            "encoder.conv_out.conv",
+            e.conv_out.1,
+            e.conv_out.0,
+            3,
+        );
         let d = self.decoder_plan()?;
         conv(&mut m, "decoder.conv_in.conv", d.conv_in.1, d.conv_in.0, 3);
         d.mid.iter().for_each(|r| resnet(&mut m, r));
@@ -303,7 +315,13 @@ impl VaeConfig {
             }
             b.resnets.iter().for_each(|r| resnet(&mut m, r));
         }
-        conv(&mut m, "decoder.conv_out.conv", d.conv_out.1, d.conv_out.0, 3);
+        conv(
+            &mut m,
+            "decoder.conv_out.conv",
+            d.conv_out.1,
+            d.conv_out.0,
+            3,
+        );
         m.push(("latents_mean".into(), vec![self.latent_channels]));
         m.push(("latents_std".into(), vec![self.latent_channels]));
         Ok(m)
@@ -332,7 +350,7 @@ impl VaeConfig {
             let down = if self.spatio_temporal_scaling[i] {
                 let stride = self.downsample_type[i].stride();
                 let prod = stride.0 * stride.1 * stride.2;
-                if cout % prod != 0 || (c * prod) % cout != 0 {
+                if !cout.is_multiple_of(prod) || !(c * prod).is_multiple_of(cout) {
                     return Err(Error::Config(format!(
                         "vae encoder block {i}: {c} → {cout} channels at stride {stride:?}"
                     )));
@@ -378,9 +396,19 @@ impl VaeConfig {
     }
 
     fn decoder_plan(&self) -> Result<DecoderPlan> {
-        let boc: Vec<usize> = self.decoder_block_out_channels.iter().rev().copied().collect();
+        let boc: Vec<usize> = self
+            .decoder_block_out_channels
+            .iter()
+            .rev()
+            .copied()
+            .collect();
         let n = boc.len();
-        let layers: Vec<usize> = self.decoder_layers_per_block.iter().rev().copied().collect();
+        let layers: Vec<usize> = self
+            .decoder_layers_per_block
+            .iter()
+            .rev()
+            .copied()
+            .collect();
         let scaling: Vec<bool> = self
             .decoder_spatio_temporal_scaling
             .iter()
@@ -433,12 +461,12 @@ impl VaeConfig {
                 let stride = self.upsample_type[i].stride();
                 let prod = stride.0 * stride.1 * stride.2;
                 let ucin = out * f;
-                if hidden != ucin || (ucin * prod) % f != 0 {
+                if hidden != ucin || !(ucin * prod).is_multiple_of(f) {
                     return Err(Error::Config(format!(
                         "vae decoder block {i}: upsampler takes {ucin} channels, the input has {hidden}"
                     )));
                 }
-                if residual[i] && (ucin % prod != 0 || prod % f != 0) {
+                if residual[i] && (!ucin.is_multiple_of(prod) || !prod.is_multiple_of(f)) {
                     return Err(Error::Config(format!(
                         "vae decoder block {i}: residual upsampler at {ucin} channels, stride {stride:?}, factor {f}"
                     )));
@@ -721,14 +749,16 @@ impl<B: Backend> VideoVae<B> {
                         .down
                         .as_ref()
                         .map(|d| {
-                            load_conv(be, src, &d.key, d.conv_out(), d.cin, 3).map(|c| (d.clone(), c))
+                            load_conv(be, src, &d.key, d.conv_out(), d.cin, 3)
+                                .map(|c| (d.clone(), c))
                         })
                         .transpose()?,
                     up: b
                         .up
                         .as_ref()
                         .map(|u| {
-                            load_conv(be, src, &u.key, u.conv_out(), u.cin, 3).map(|c| (u.clone(), c))
+                            load_conv(be, src, &u.key, u.conv_out(), u.cin, 3)
+                                .map(|c| (u.clone(), c))
                         })
                         .transpose()?,
                 })
@@ -954,10 +984,10 @@ impl<B: Backend> VideoVae<B> {
         let (pt, p) = (cfg.patch_size_t, cfg.patch_size);
         let (r, rt) = (cfg.spatial_ratio(), cfg.temporal_ratio());
         if x.c != cfg.in_channels
-            || x.h % r != 0
-            || x.w % r != 0
+            || !x.h.is_multiple_of(r)
+            || !x.w.is_multiple_of(r)
             || x.t == 0
-            || (x.t - 1) % rt != 0
+            || !(x.t - 1).is_multiple_of(rt)
         {
             return Err(Error::Geometry(format!(
                 "vae encode: [{}, {}, {}, {}] is not [{}, {}k + 1, {r}·m, {r}·n]",
@@ -1096,8 +1126,19 @@ impl<B: Backend> Ctx<'_, B> {
             Some((w, b)) => (true, Some(w), Some(b), self.eps),
             None => (false, None, None, RMS_EPS),
         };
-        self.be
-            .channel_norm(&x.buf, x.c, x.t, x.h * x.w, center, w, b, eps, act, pad, &buf);
+        self.be.channel_norm(
+            &x.buf,
+            x.c,
+            x.t,
+            x.h * x.w,
+            center,
+            w,
+            b,
+            eps,
+            act,
+            pad,
+            &buf,
+        );
         Vol {
             buf,
             c: x.c,
@@ -1132,8 +1173,14 @@ impl<B: Backend> Ctx<'_, B> {
                     spatial_pad: Pad::Zero,
                 };
                 let out = self.be.alloc(shape.out_len());
-                self.be
-                    .conv3d(&ln.buf, &shape, &sc.w, Some(&sc.b), ConvEpilogue::None, &out);
+                self.be.conv3d(
+                    &ln.buf,
+                    &shape,
+                    &sc.w,
+                    Some(&sc.b),
+                    ConvEpilogue::None,
+                    &out,
+                );
                 Vol {
                     buf: out,
                     c: sc.cout,
@@ -1167,7 +1214,7 @@ impl<B: Backend> Ctx<'_, B> {
     fn downsample(&self, x: Vol<B>, d: &DownPlan, conv: &Conv<B>) -> Result<Vol<B>> {
         let (st, sh, sw) = d.stride;
         let tp = x.t + st - 1;
-        if tp % st != 0 || x.h % sh != 0 || x.w % sw != 0 {
+        if !tp.is_multiple_of(st) || !x.h.is_multiple_of(sh) || !x.w.is_multiple_of(sw) {
             return Err(Error::Geometry(format!(
                 "vae downsampler {:?}: input [{}, {}, {}] does not divide",
                 d.stride, x.t, x.h, x.w
@@ -1260,9 +1307,14 @@ mod tests {
         assert!(d.blocks.iter().all(|b| b.conv_in.is_none()));
         assert_eq!(d.conv_out, (128, 48));
         let m = cfg.manifest().unwrap();
-        assert!(m.iter().any(|(k, s)| k == "decoder.up_blocks.0.upsamplers.0.conv.conv.weight"
-            && s == &[4096, 1024, 3, 3, 3]));
-        assert!(m.iter().any(|(k, s)| k == "encoder.conv_out.conv.weight" && s == &[129, 1024, 3, 3, 3]));
+        assert!(m.iter().any(
+            |(k, s)| k == "decoder.up_blocks.0.upsamplers.0.conv.conv.weight"
+                && s == &[4096, 1024, 3, 3, 3]
+        ));
+        assert!(
+            m.iter()
+                .any(|(k, s)| k == "encoder.conv_out.conv.weight" && s == &[129, 1024, 3, 3, 3])
+        );
         let params = ltx_core::weights::manifest_params(&m);
         eprintln!("ltx25 video VAE: {params} parameters");
     }

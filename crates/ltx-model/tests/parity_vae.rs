@@ -14,7 +14,10 @@ use std::path::PathBuf;
 fn fixture() -> Option<SafetensorsDir> {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vae_tiny.safetensors");
     if !p.is_file() {
-        eprintln!("skipped: {} is absent (run scripts/reference/fixtures_vae.py)", p.display());
+        eprintln!(
+            "skipped: {} is absent (run scripts/reference/fixtures_vae.py)",
+            p.display()
+        );
         return None;
     }
     Some(SafetensorsDir::open(&p).expect("fixture opens"))
@@ -49,12 +52,23 @@ fn check(be: &Cpu, src: &SafetensorsDir, name: &str, v: &Vol<Cpu>) -> f32 {
 fn manifest_matches_the_fixture() {
     let Some(src) = fixture() else { return };
     let m = VaeConfig::tiny().manifest().unwrap();
-    assert!(missing(&src, &m).is_empty(), "missing: {:?}", missing(&src, &m));
+    assert!(
+        missing(&src, &m).is_empty(),
+        "missing: {:?}",
+        missing(&src, &m)
+    );
     for (k, s) in &m {
         src.get(k, s).unwrap_or_else(|e| panic!("{k}: {e}"));
     }
-    let weights = src.names().filter(|n| !n.starts_with("input.") && !n.starts_with("expected.")).count();
-    assert_eq!(weights, m.len(), "the fixture holds keys the manifest does not list");
+    let weights = src
+        .names()
+        .filter(|n| !n.starts_with("input.") && !n.starts_with("expected."))
+        .count();
+    assert_eq!(
+        weights,
+        m.len(),
+        "the fixture holds keys the manifest does not list"
+    );
 }
 
 #[test]
@@ -72,7 +86,10 @@ fn decoder_matches_diffusers() {
     assert_eq!((out.c, out.t, out.h, out.w), (3, 9, 64, 64));
     assert_eq!(vae.frames_for(2), 9);
     let e = check(&be, &src, "expected.frames", &out);
-    assert!(worst <= TOL && e <= TOL, "stages {worst:.2e}, frames {e:.2e}");
+    assert!(
+        worst <= TOL && e <= TOL,
+        "stages {worst:.2e}, frames {e:.2e}"
+    );
 }
 
 #[test]
@@ -90,7 +107,10 @@ fn encoder_matches_diffusers() {
     let e = check(&be, &src, "expected.mean", &mean);
     vae.normalize(&be, &mean.buf, mean.t * mean.h * mean.w);
     let en = check(&be, &src, "expected.mean_normalized", &mean);
-    assert!(worst <= TOL && e <= TOL && en <= TOL, "stages {worst:.2e}, mean {e:.2e}, normalized {en:.2e}");
+    assert!(
+        worst <= TOL && e <= TOL && en <= TOL,
+        "stages {worst:.2e}, mean {e:.2e}, normalized {en:.2e}"
+    );
 }
 
 #[test]
@@ -119,7 +139,11 @@ fn ltx25_manifest_matches_the_released_checkpoint() {
         .map(|(k, s)| {
             (
                 k.clone(),
-                s.as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect(),
+                s.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|d| d.as_u64().unwrap() as usize)
+                    .collect(),
             )
         })
         .collect();

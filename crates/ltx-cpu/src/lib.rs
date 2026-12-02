@@ -1662,7 +1662,10 @@ impl Backend for Cpu {
             })
             .collect();
         y.par_chunks_mut(t * hw).enumerate().for_each(|(ci, row)| {
-            let (wc, bc) = (w.as_ref().map_or(1.0, |w| w[ci]), b.as_ref().map_or(0.0, |b| b[ci]));
+            let (wc, bc) = (
+                w.as_ref().map_or(1.0, |w| w[ci]),
+                b.as_ref().map_or(0.0, |b| b[ci]),
+            );
             for (l, o) in row.iter_mut().enumerate() {
                 let (m, inv) = cols[l];
                 *o = self::act(act, (x[ci * t * hw + l] - m) * inv * wc + bc);

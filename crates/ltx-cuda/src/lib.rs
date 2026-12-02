@@ -335,6 +335,10 @@ struct Kernels {
     conv2d_mma: CudaFunction,
     conv3d: CudaFunction,
     conv3d_mma: CudaFunction,
+    // ---- ltx vae ----
+    ltx_channel_norm: CudaFunction,
+    ltx_space_to_depth: CudaFunction,
+    ltx_depth_to_space: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -987,6 +991,9 @@ impl Cuda {
             conv2d_mma: get("fw_conv2d_mma")?,
             conv3d: get("fw_conv3d")?,
             conv3d_mma: get("fw_conv3d_mma")?,
+            ltx_channel_norm: get("fw_ltx_channel_norm")?,
+            ltx_space_to_depth: get("fw_ltx_space_to_depth")?,
+            ltx_depth_to_space: get("fw_ltx_depth_to_space")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1416,7 +1423,14 @@ impl Cuda {
             (&k.conv3d, "conv3d (scalar)"),
             (&k.conv3d_mma, "conv3d (mma)"),
         ];
+        // ---- ltx vae ----
+        let vae: [(&CudaFunction, &'static str); 3] = [
+            (&k.ltx_channel_norm, "channel_norm"),
+            (&k.ltx_space_to_depth, "space_to_depth3d"),
+            (&k.ltx_depth_to_space, "depth_to_space3d"),
+        ];
         all.iter()
+            .chain(vae.iter())
             .find(|(g, _)| std::ptr::eq(*g, f))
             .map_or("kernel", |(_, n)| n)
     }
@@ -4435,6 +4449,134 @@ impl Backend for Cuda {
                 Arg::L(n as i64),
                 Arg::F(lo),
                 Arg::F(hi),
+            ],
+        );
+    }
+
+    // ---- ltx vae ----
+    fn channel_norm(
+        &self,
+        x: &CuBuf,
+        c: usize,
+        t: usize,
+        hw: usize,
+        center: bool,
+        w: Option<&CuBuf>,
+        b: Option<&CuBuf>,
+        eps: f32,
+        act: Act,
+        pad_t: (usize, usize),
+        out: &CuBuf,
+    ) {
+        assert!(t > 0 && c * t * hw <= x.len && c * (t + pad_t.0 + pad_t.1) * hw <= out.len);
+        let act_code = match act {
+            Act::None => 0,
+            Act::GeluTanh => 1,
+            Act::GeluErf => 2,
+            Act::Silu => 3,
+        };
+        let n = t * hw;
+        self.launch(
+            &self.f.ltx_channel_norm,
+            Self::elems(n),
+            (256, 1, 1),
+            &[
+                Arg::P(self.ptr(x)),
+                Arg::P(self.opt(w)),
+                Arg::P(self.opt(b)),
+                Arg::P(self.ptr(out)),
+                Arg::I(c as i32),
+                Arg::L(n as i64),
+                Arg::I(hw as i32),
+                Arg::I(t as i32),
+                Arg::I(pad_t.0 as i32),
+                Arg::I(pad_t.1 as i32),
+                Arg::I(center as i32),
+                Arg::F(eps),
+                Arg::I(act_code),
+            ],
+        );
+    }
+
+    fn space_to_depth3d(
+        &self,
+        x: &CuBuf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        pad_t: (usize, usize),
+        group: usize,
+        add: Option<&CuBuf>,
+        out: &CuBuf,
+    ) {
+        let (st, sh, sw) = stride;
+        let tp = pad_t.0 + t + pad_t.1;
+        assert!(t > 0 && tp % st == 0 && h % sh == 0 && w % sw == 0);
+        let full = c * st * sh * sw;
+        assert!(group > 0 && full % group == 0);
+        let (ot, oh, ow) = (tp / st, h / sh, w / sw);
+        let n = full / group * ot * oh * ow;
+        assert!(n <= out.len && c * t * h * w <= x.len);
+        self.launch(
+            &self.f.ltx_space_to_depth,
+            Self::elems(n),
+            (256, 1, 1),
+            &[
+                Arg::P(self.ptr(x)),
+                Arg::P(self.opt(add)),
+                Arg::P(self.ptr(out)),
+                Arg::L(n as i64),
+                Arg::I(t as i32),
+                Arg::I(h as i32),
+                Arg::I(w as i32),
+                Arg::I(st as i32),
+                Arg::I(sh as i32),
+                Arg::I(sw as i32),
+                Arg::I(pad_t.0 as i32),
+                Arg::I(group as i32),
+                Arg::I(ot as i32),
+                Arg::I(oh as i32),
+                Arg::I(ow as i32),
+            ],
+        );
+    }
+
+    fn depth_to_space3d(
+        &self,
+        x: &CuBuf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        drop_front: usize,
+        out: &CuBuf,
+    ) {
+        let (st, sh, sw) = stride;
+        assert!(drop_front < t * st);
+        let (ot, oh, ow) = (t * st - drop_front, h * sh, w * sw);
+        let n = c * ot * oh * ow;
+        assert!(n <= out.len && c * st * sh * sw * t * h * w <= x.len);
+        self.launch(
+            &self.f.ltx_depth_to_space,
+            Self::elems(n),
+            (256, 1, 1),
+            &[
+                Arg::P(self.ptr(x)),
+                Arg::P(self.ptr(out)),
+                Arg::L(n as i64),
+                Arg::I(t as i32),
+                Arg::I(h as i32),
+                Arg::I(w as i32),
+                Arg::I(st as i32),
+                Arg::I(sh as i32),
+                Arg::I(sw as i32),
+                Arg::I(drop_front as i32),
+                Arg::I(ot as i32),
+                Arg::I(oh as i32),
+                Arg::I(ow as i32),
             ],
         );
     }
