@@ -883,4 +883,67 @@ pub trait Backend {
 
     /// In place: `x = clamp(x, lo, hi)` over `n` elements.
     fn clamp(&self, x: &Self::Buf, n: usize, lo: f32, hi: f32);
+
+    // ---- ltx vae ----
+    /// Per-location normalisation over the channel axis of `[c, t, hw]`
+    /// (LTX-2's `PerChannelRMSNorm`, `x / √(mean_c x² + eps)`; with `center`
+    /// the LayerNorm over channels, `(x − μ_c) / √(var_c + eps)`), then
+    /// `· w[c] + b[c]` where given, then `act`. The output is `[c, front + t +
+    /// back, hw]`: output frame `i` holds input frame `clamp(i − front, 0,
+    /// t − 1)`, the replicate time padding of the convolution that follows.
+    #[allow(clippy::too_many_arguments)]
+    fn channel_norm(
+        &self,
+        x: &Self::Buf,
+        c: usize,
+        t: usize,
+        hw: usize,
+        center: bool,
+        w: Option<&Self::Buf>,
+        b: Option<&Self::Buf>,
+        eps: f32,
+        act: Act,
+        pad_t: (usize, usize),
+        out: &Self::Buf,
+    );
+
+    /// Space-to-depth of `[c, t, h, w]` read through a replicate time
+    /// padding `pad_t` (`front + t + back` divisible by `stride.0`, `h`, `w`
+    /// by the spatial strides): channel `((ci·st + kt)·sh + kh)·sw + kw` of
+    /// the `[c·st·sh·sw, T/st, h/sh, w/sw]` result reads padded frame
+    /// `T'·st + kt`, row `y'·sh + kh`, column `x'·sw + kw`. Then the mean of
+    /// every `group` consecutive channels (output `c·st·sh·sw / group`
+    /// channels), plus `add` (same shape as the output) where given. Stride
+    /// 1 and group 1 is a plain replicate time pad.
+    #[allow(clippy::too_many_arguments)]
+    fn space_to_depth3d(
+        &self,
+        x: &Self::Buf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        pad_t: (usize, usize),
+        group: usize,
+        add: Option<&Self::Buf>,
+        out: &Self::Buf,
+    );
+
+    /// Depth-to-space, the inverse rearrangement: `[c·st·sh·sw, t, h, w]` →
+    /// `[c, t·st − drop_front, h·sh, w·sw]`, output frame `i` being frame
+    /// `i + drop_front` of the full `t·st` (channel `((co·st + kt)·sh + kh)·sw
+    /// + kw` lands at `(t·st + kt, y·sh + kh, x·sw + kw)`).
+    #[allow(clippy::too_many_arguments)]
+    fn depth_to_space3d(
+        &self,
+        x: &Self::Buf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        drop_front: usize,
+        out: &Self::Buf,
+    );
 }
