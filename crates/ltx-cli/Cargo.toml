@@ -10,6 +10,7 @@ ltx-core = { version = "0.1.0", path = "../ltx-core" }
 ltx-cpu = { version = "0.1.0", path = "../ltx-cpu" }
 ltx-cuda = { version = "0.1.0", path = "../ltx-cuda", optional = true, default-features = false }
 ltx-model = { version = "0.1.0", path = "../ltx-model" }
+ltx-text = { version = "0.1.0", path = "../ltx-text" }
 ltx-wgpu = { version = "0.1.0", path = "../ltx-wgpu", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde_json = "1.0.154"

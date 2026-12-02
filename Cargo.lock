@@ -840,6 +840,7 @@ dependencies = [
  "ltx-cpu",
  "ltx-cuda",
  "ltx-model",
+ "ltx-text",
  "ltx-wgpu",
  "serde_json",
 ]

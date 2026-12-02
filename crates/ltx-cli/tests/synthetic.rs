@@ -1,0 +1,43 @@
+//! The whole path through the binary on the tiny synthetic stack (CPU):
+//! prompt → Gemma → connectors → DiT → VAE + audio VAE + vocoder, and
+//! strobe's chain with its stitched soundtrack.
+
+use std::process::Command;
+
+fn ltx(args: &[&str], dir: &std::path::Path) {
+    let out = Command::new(env!("CARGO_BIN_EXE_ltx"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run ltx");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn y4m_frames(p: &std::path::Path) -> usize {
+    let d = std::fs::read(p).unwrap();
+    d.windows(6).filter(|w| w == b"FRAME\n").count()
+}
+
+fn wav_samples(p: &std::path::Path) -> usize {
+    // 16-bit stereo PCM after a 44-byte header.
+    (std::fs::read(p).unwrap().len() - 44) / 4
+}
+
+#[test]
+fn generate_and_chain_on_the_synthetic_stack() {
+    let dir = std::env::temp_dir().join(format!("ltx-cli-synth-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    ltx(&["generate", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--out", "one"], &dir);
+    assert_eq!(y4m_frames(&dir.join("one.y4m")), 17);
+    ltx(
+        &[
+            "chain", "--synthetic", "--backend", "cpu", "--frames", "25", "--clips", "3", "--prompt", "a fox",
+            "--next-prompt", "a dog", "--out", "chain",
+        ],
+        &dir,
+    );
+    // 25 + 2 × (25 − 9) frames; audio exactly as long as the video at 48 kHz.
+    assert_eq!(y4m_frames(&dir.join("chain.y4m")), 57);
+    assert_eq!(wav_samples(&dir.join("chain.wav")), 57 * 2000);
+    let _ = std::fs::remove_dir_all(&dir);
+}

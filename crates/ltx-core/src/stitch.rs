@@ -40,8 +40,9 @@ impl Audio {
         &self.data[c * n..(c + 1) * n]
     }
 
-    /// Samples `[a, b)` of every channel.
+    /// Samples `[a, b)` of every channel (empty when `b ≤ a`, as numpy).
     pub fn slice(&self, a: usize, b: usize) -> Audio {
+        let b = b.max(a);
         let mut d = Vec::with_capacity(self.channels * (b - a));
         for c in 0..self.channels {
             d.extend_from_slice(&self.channel(c)[a..b]);
@@ -145,7 +146,9 @@ impl ClipAudioStitcher {
         })
     }
 
-    /// One clip's audio (`clip_frames` of video) → the samples to queue now.
+    /// One clip's audio (`clip_frames` of video, at least two overlaps for
+    /// the emitted audio to match the clip's new frames) → the samples to
+    /// queue now.
     pub fn add(&mut self, audio: &Audio, clip_frames: usize) -> Audio {
         let mut a = audio.fit(clip_frames * self.samples_per_frame);
         let n = a.samples();

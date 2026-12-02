@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
 mod media;
+mod models;
+mod run;
 
 #[derive(Parser)]
 #[command(name = "ltx", about = "LTX-2.5 video + audio generation on CPU, WebGPU or CUDA")]
@@ -20,7 +22,7 @@ struct Cli {
 }
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Debug)]
-enum BackendKind {
+pub(crate) enum BackendKind {
     /// CUDA when built in and a device is present, else WebGPU, else the CPU.
     Auto,
     Cpu,
@@ -65,6 +67,35 @@ enum Cmd {
         sigmas: String,
         #[arg(long)]
         json: bool,
+    },
+    /// One clip from a prompt (optionally conditioned on frames).
+    Generate {
+        #[command(flatten)]
+        run: run::RunArgs,
+        /// Condition frames: an image, a .y4m, or a directory of images.
+        #[arg(long)]
+        cond: Option<PathBuf>,
+        /// Latent index of the condition (0 = the first frames).
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        cond_index: isize,
+        #[arg(long, default_value_t = 1.0)]
+        cond_strength: f32,
+    },
+    /// strobe's chained stream offline: back-to-back clips, each after the
+    /// first conditioned on the previous clip's last `--overlap` frames,
+    /// stitched into one video with level-matched, crossfaded audio.
+    Chain {
+        #[command(flatten)]
+        run: run::RunArgs,
+        #[arg(long, default_value_t = 3)]
+        clips: usize,
+        /// 8k + 1 frames of overlap.
+        #[arg(long, default_value_t = 9)]
+        overlap: usize,
+        /// Prompts for later clips, applied at the clip boundary (repeat the
+        /// flag; the last one holds).
+        #[arg(long = "next-prompt")]
+        next_prompts: Vec<String>,
     },
 }
 
@@ -172,7 +203,7 @@ fn check<B: Backend>(be: &B, kind: BackendKind, ops_only: bool, report: Option<&
     Ok(())
 }
 
-fn parse_sigmas(s: &str) -> Result<Schedule> {
+pub(crate) fn parse_sigmas(s: &str) -> Result<Schedule> {
     Ok(match s {
         "distilled" => Schedule::distilled(),
         "stage2" => Schedule::from_sigmas(&schedule::STAGE_2)?,
@@ -249,5 +280,23 @@ fn main() -> Result<()> {
             sigmas,
             json,
         } => plan(width, height, frames, fps, overlap, &sigmas, json),
+        Cmd::Generate {
+            run,
+            cond,
+            cond_index,
+            cond_strength,
+        } => {
+            let kind = resolve(run.backend);
+            with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength))
+        }
+        Cmd::Chain {
+            run,
+            clips,
+            overlap,
+            next_prompts,
+        } => {
+            let kind = resolve(run.backend);
+            with_backend!(kind, |be| run::chain(&be, &run, clips, overlap, &next_prompts))
+        }
     }
 }
