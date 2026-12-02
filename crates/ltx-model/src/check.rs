@@ -1085,6 +1085,7 @@ fn box_rows_cases<B: Backend>(p: &mut Pair<'_, B>, width: usize) {
 
 fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
     box_rows_check(p);
+    audio_ops(p);
     // linear: odd M/N/K, row offsets, every activation and weight format.
     for &(m, k, n, act) in &[
         (1, 8, 4, Act::None),
@@ -1853,4 +1854,93 @@ pub fn synth_nvfp4(w: &[f32], rows: usize, cols: usize) -> Nvfp4 {
 }
 /// The tiny LTX models against the CPU reference (filled as the model
 /// modules land).
-fn models<B: Backend>(_p: &mut Pair<'_, B>) {}
+fn models<B: Backend>(p: &mut Pair<'_, B>) {
+    audio_models(p);
+}
+
+/// The ltx audio ops (`pixel_norm`, `stft_magnitude`, `log_clamp`) on
+/// their own RNG so the other cases keep their draws.
+fn audio_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    let (be, cpu) = (p.be, &Cpu);
+    let mut r = Rng::new(77);
+    // Odd channel counts and lengths off the 256-thread grid.
+    for (c, inner, act) in [(5, 300, Act::Silu), (64, 37, Act::None), (3, 1, Act::Silu)] {
+        let x = r.normal(c * inner);
+        let run = |b: &dyn Fn(&[f32]) -> Vec<f32>| b(&x);
+        let got = run(&|x| {
+            let (gx, o) = (be.upload(x), be.alloc(x.len()));
+            be.pixel_norm(&gx, c, inner, 1e-6, act, &o);
+            be.download(&o)
+        });
+        let want = run(&|x| {
+            let (gx, o) = (cpu.upload(x), cpu.alloc(x.len()));
+            cpu.pixel_norm(&gx, c, inner, 1e-6, act, &o);
+            cpu.download(&o)
+        });
+        p.record(format!("pixel_norm c {c} inner {inner} {act:?}"), got, want);
+    }
+    let (g, nf, len) = (2, 17, 261);
+    let spec = r.normal(g * 2 * nf * len);
+    let got = {
+        let o = be.alloc(g * nf * len);
+        be.stft_magnitude(&be.upload(&spec), g, nf, len, &o);
+        be.download(&o)
+    };
+    let want = {
+        let o = cpu.alloc(g * nf * len);
+        cpu.stft_magnitude(&cpu.upload(&spec), g, nf, len, &o);
+        cpu.download(&o)
+    };
+    p.record("stft_magnitude 2 groups x 17 freqs x 261", got, want);
+    // Values on both sides of the clamp (mel energies are positive).
+    let x: Vec<f32> = r
+        .uniform(613, 1.0)
+        .iter()
+        .map(|v| if *v < -0.5 { 0.0 } else { (v + 1.0) * 3.0 })
+        .collect();
+    let lc = |b: &dyn Fn() -> Vec<f32>| b();
+    let got = lc(&|| {
+        let gx = be.upload(&x);
+        be.log_clamp(&gx, x.len(), 1e-5);
+        be.download(&gx)
+    });
+    let want = lc(&|| {
+        let gx = cpu.upload(&x);
+        cpu.log_clamp(&gx, x.len(), 1e-5);
+        cpu.download(&gx)
+    });
+    p.record("log_clamp 613", got, want);
+}
+
+/// The tiny audio VAE decoder and vocoder + BWE (synthetic weights).
+fn audio_models<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::{audio_vae, vocoder};
+    use ltx_core::weights::Synthetic;
+    let (be, cpu) = (p.be, &Cpu);
+    let src = Synthetic { seed: 11 };
+    let acfg = audio_vae::AudioVaeConfig::tiny();
+    let frames = 6;
+    let packed = Rng::new(5).normal(frames * acfg.packed_dim());
+    let vae_b = audio_vae::AudioVae::load(be, acfg.clone(), &src).expect("tiny audio VAE");
+    let vae_c = audio_vae::AudioVae::load(cpu, acfg.clone(), &src).expect("tiny audio VAE");
+    let (mb, t) = vae_b.decode_packed(be, &be.upload(&packed), frames);
+    let (mc, _) = vae_c.decode_packed(cpu, &cpu.upload(&packed), frames);
+    let n = acfg.output_channels * t * acfg.mel_bins;
+    let mel = cpu.download(&mc)[..n].to_vec();
+    p.record(
+        format!("tiny audio VAE decode, {frames} latent frames"),
+        be.download(&mb)[..n].to_vec(),
+        mel.clone(),
+    );
+    let vcfg = vocoder::VocoderConfig::tiny();
+    let vb = vocoder::Vocoder::load(be, vcfg.clone(), &src).expect("tiny vocoder");
+    let vc = vocoder::Vocoder::load(cpu, vcfg.clone(), &src).expect("tiny vocoder");
+    // Both sides start from the CPU mel so the vocoder is judged alone.
+    let (wb, on) = vb.forward(be, &be.upload(&mel), t);
+    let (wc, _) = vc.forward(cpu, &cpu.upload(&mel), t);
+    p.record(
+        format!("tiny vocoder + BWE, {t} mel frames"),
+        be.download(&wb)[..2 * on].to_vec(),
+        cpu.download(&wc)[..2 * on].to_vec(),
+    );
+}

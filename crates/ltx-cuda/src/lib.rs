@@ -335,6 +335,10 @@ struct Kernels {
     conv2d_mma: CudaFunction,
     conv3d: CudaFunction,
     conv3d_mma: CudaFunction,
+    // ---- ltx audio ----
+    pixel_norm: CudaFunction,
+    stft_magnitude: CudaFunction,
+    log_clamp: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -987,6 +991,9 @@ impl Cuda {
             conv2d_mma: get("fw_conv2d_mma")?,
             conv3d: get("fw_conv3d")?,
             conv3d_mma: get("fw_conv3d_mma")?,
+            pixel_norm: get("fw_pixel_norm")?,
+            stft_magnitude: get("fw_stft_magnitude")?,
+            log_clamp: get("fw_log_clamp")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -4436,6 +4443,57 @@ impl Backend for Cuda {
                 Arg::F(lo),
                 Arg::F(hi),
             ],
+        );
+    }
+
+    // ---- ltx audio ----
+    fn pixel_norm(&self, x: &CuBuf, c: usize, inner: usize, eps: f32, act: Act, out: &CuBuf) {
+        assert!(c * inner <= x.len && c * inner <= out.len);
+        let act_code = match act {
+            Act::None => 0,
+            Act::GeluTanh => 1,
+            Act::GeluErf => 2,
+            Act::Silu => 3,
+        };
+        self.launch(
+            &self.f.pixel_norm,
+            Self::elems(inner),
+            (256, 1, 1),
+            &[
+                Arg::P(self.ptr(x)),
+                Arg::P(self.ptr(out)),
+                Arg::I(c as i32),
+                Arg::L(inner as i64),
+                Arg::F(eps),
+                Arg::I(act_code),
+            ],
+        );
+    }
+
+    fn stft_magnitude(&self, spec: &CuBuf, groups: usize, nf: usize, len: usize, out: &CuBuf) {
+        let n = groups * nf * len;
+        assert!(2 * n <= spec.len && n <= out.len);
+        self.launch(
+            &self.f.stft_magnitude,
+            Self::elems(n),
+            (256, 1, 1),
+            &[
+                Arg::P(self.ptr(spec)),
+                Arg::P(self.ptr(out)),
+                Arg::L(n as i64),
+                Arg::I(nf as i32),
+                Arg::L(len as i64),
+            ],
+        );
+    }
+
+    fn log_clamp(&self, x: &CuBuf, n: usize, lo: f32) {
+        assert!(n <= x.len);
+        self.launch(
+            &self.f.log_clamp,
+            Self::elems(n),
+            (256, 1, 1),
+            &[Arg::P(self.ptr(x)), Arg::L(n as i64), Arg::F(lo)],
         );
     }
 }

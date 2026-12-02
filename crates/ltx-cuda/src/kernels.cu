@@ -3183,3 +3183,43 @@ extern "C" __global__ void fw_box_rows16(u64 g_, u64 p_, long n, int width, long
     box_rows_body<uint4>(g_, p_, n, width, rows, heads, cx, H, W, t0, y0, x0, ny, nx, sy, sx, goff, ghead,
                          grow_s, poff, pwin, phead, prow, scatter);
 }
+
+// ---- ltx audio ----------------------------------------------------------------
+// fw_pixel_norm: RMS norm across the channels of [c, inner], one thread per
+// position (adjacent threads read adjacent positions of each channel row).
+extern "C" __global__ void fw_pixel_norm(u64 x_, u64 out_, int c, long inner, float eps, int act) {
+    const bf16_t* x = (const bf16_t*)x_;
+    bf16_t* out = (bf16_t*)out_;
+    long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= inner) return;
+    float sq = 0.0f;
+    for (int ci = 0; ci < c; ci++) {
+        const float v = ld(x, (long)ci * inner + i);
+        sq = fmaf(v, v, sq);
+    }
+    const float rms = sqrtf(sq / (float)c + eps);
+    for (int ci = 0; ci < c; ci++) {
+        const long j = (long)ci * inner + i;
+        out[j] = bf(apply_act(act, __fdiv_rn(ld(x, j), rms)));
+    }
+}
+// fw_stft_magnitude: spec [groups, 2·nf, len] (real rows, then imaginary) →
+// out [groups, nf, len] = sqrt(re² + im²); n = groups·nf·len.
+extern "C" __global__ void fw_stft_magnitude(u64 spec_, u64 out_, long n, int nf, long len) {
+    const bf16_t* s = (const bf16_t*)spec_;
+    bf16_t* out = (bf16_t*)out_;
+    long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const long row = i / len, t = i % len;
+    const long g = row / nf, f = row % nf;
+    const float re = ld(s, (g * 2 * nf + f) * len + t);
+    const float im = ld(s, (g * 2 * nf + nf + f) * len + t);
+    out[i] = bf(sqrtf(fmaf(re, re, im * im)));
+}
+// fw_log_clamp: in place, x = log(max(x, lo)).
+extern "C" __global__ void fw_log_clamp(u64 x_, long n, float lo) {
+    bf16_t* x = (bf16_t*)x_;
+    long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    x[i] = bf(logf(fmaxf(ld(x, i), lo)));
+}

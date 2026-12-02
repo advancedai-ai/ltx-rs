@@ -883,4 +883,32 @@ pub trait Backend {
 
     /// In place: `x = clamp(x, lo, hi)` over `n` elements.
     fn clamp(&self, x: &Self::Buf, n: usize, lo: f32, hi: f32);
+
+    // ---- ltx audio ----
+    /// Per-location RMS norm across channels over `[c, inner]` (LTX's audio
+    /// VAE `PixelNorm`): `out[ci, i] = act(x[ci, i] / √(mean_c x[c, i]² + eps))`.
+    #[allow(clippy::too_many_arguments)]
+    fn pixel_norm(
+        &self,
+        x: &Self::Buf,
+        c: usize,
+        inner: usize,
+        eps: f32,
+        act: Act,
+        out: &Self::Buf,
+    );
+
+    /// STFT magnitude: `spec` is `[groups, 2·n_freqs, len]` (real rows, then
+    /// imaginary), `out[g, f, i] = √(re² + im²)` is `[groups, n_freqs, len]`.
+    fn stft_magnitude(
+        &self,
+        spec: &Self::Buf,
+        groups: usize,
+        n_freqs: usize,
+        len: usize,
+        out: &Self::Buf,
+    );
+
+    /// In place: `x = ln(max(x, lo))` over `n` elements (log-mel).
+    fn log_clamp(&self, x: &Self::Buf, n: usize, lo: f32);
 }

@@ -1618,6 +1618,53 @@ impl Backend for Cpu {
             *v = v.clamp(lo, hi);
         }
     }
+
+    // ---- ltx audio ----
+    fn pixel_norm(&self, x: &CpuBuf, c: usize, inner: usize, eps: f32, a: Act, out: &CpuBuf) {
+        let x = x.r();
+        let inv: Vec<f32> = (0..inner)
+            .into_par_iter()
+            .map(|i| {
+                let mut sq = 0.0f64;
+                for ci in 0..c {
+                    let v = x[ci * inner + i] as f64;
+                    sq += v * v;
+                }
+                ((sq / c as f64) as f32 + eps).sqrt()
+            })
+            .collect();
+        let mut o = out.w();
+        o[..c * inner]
+            .par_chunks_mut(inner)
+            .zip(x[..c * inner].par_chunks(inner))
+            .for_each(|(row, xr)| {
+                for i in 0..inner {
+                    row[i] = act(a, xr[i] / inv[i]);
+                }
+            });
+    }
+
+    fn stft_magnitude(&self, spec: &CpuBuf, groups: usize, nf: usize, len: usize, out: &CpuBuf) {
+        let s = spec.r();
+        let mut o = out.w();
+        o[..groups * nf * len]
+            .par_chunks_mut(len)
+            .enumerate()
+            .for_each(|(gf, row)| {
+                let (g, f) = (gf / nf, gf % nf);
+                let re = &s[(g * 2 * nf + f) * len..][..len];
+                let im = &s[(g * 2 * nf + nf + f) * len..][..len];
+                for i in 0..len {
+                    row[i] = (re[i] * re[i] + im[i] * im[i]).sqrt();
+                }
+            });
+    }
+
+    fn log_clamp(&self, x: &CpuBuf, n: usize, lo: f32) {
+        for v in x.w()[..n].iter_mut() {
+            *v = v.max(lo).ln();
+        }
+    }
 }
 
 #[cfg(test)]
