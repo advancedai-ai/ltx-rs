@@ -1126,6 +1126,8 @@ fn box_rows_cases<B: Backend>(p: &mut Pair<'_, B>, width: usize) {
 fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
     box_rows_check(p);
     audio_ops(p);
+
+    vae_ops(p);
     // linear: odd M/N/K, row offsets, every activation and weight format.
     for &(m, k, n, act) in &[
         (1, 8, 4, Act::None),
@@ -1944,6 +1946,7 @@ fn models<B: Backend>(p: &mut Pair<'_, B>) {
     audio_models(p);
     dit_model(p);
     text_models(p);
+    vae_model(p);
 }
 
 /// The ltx audio ops (`pixel_norm`, `stft_magnitude`, `log_clamp`) on
@@ -2117,4 +2120,189 @@ fn text_models<B: Backend>(p: &mut Pair<'_, B>) {
     let (gv, ga) = (be.download(&ctx.video), be.download(&ctx.audio));
     p.record("text connectors tiny (video)", gv, want.0);
     p.record("text connectors tiny (audio)", ga, want.1);
+
+}
+
+// ---- ltx vae ----
+
+/// `channel_norm` (RMS and LayerNorm, padded both ways and causally),
+/// `space_to_depth3d` (pad, group mean, addend) and `depth_to_space3d`; their
+/// own RNG so the other cases keep their draws.
+fn vae_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    let (be, cpu) = (p.be, &Cpu);
+    let mut r = Rng::new(97);
+    // Channel counts on both sides of a warp, odd planes.
+    let (c, t, hw) = (37, 3, 5 * 7);
+    let x: Vec<f32> = r.normal(c * t * hw).iter().map(|v| v * 2.0 + 0.5).collect();
+    let w = r
+        .uniform(c, 0.5)
+        .iter()
+        .map(|v| 1.0 + v)
+        .collect::<Vec<_>>();
+    let b = r.normal(c);
+    for (name, center, aff, act, pad) in [
+        ("rms silu, pad 1/1", false, false, Act::Silu, (1, 1)),
+        ("rms none, causal pad 2/0", false, false, Act::None, (2, 0)),
+        ("layer norm affine, no pad", true, true, Act::None, (0, 0)),
+    ] {
+        let len = c * (t + pad.0 + pad.1) * hw;
+        let (gx, gw, gb, go) = (be.upload(&x), be.upload(&w), be.upload(&b), be.alloc(len));
+        let eps = if center { 1e-6 } else { 1e-8 };
+        be.channel_norm(
+            &gx,
+            c,
+            t,
+            hw,
+            center,
+            aff.then_some(&gw),
+            aff.then_some(&gb),
+            eps,
+            act,
+            pad,
+            &go,
+        );
+        let (cx, cw, cb, co) = (
+            cpu.upload(&x),
+            cpu.upload(&w),
+            cpu.upload(&b),
+            cpu.alloc(len),
+        );
+        cpu.channel_norm(
+            &cx,
+            c,
+            t,
+            hw,
+            center,
+            aff.then_some(&cw),
+            aff.then_some(&cb),
+            eps,
+            act,
+            pad,
+            &co,
+        );
+        p.record(
+            format!("channel_norm {name}, [{c}, {t}, {hw}]"),
+            be.download(&go),
+            cpu.download(&co),
+        );
+    }
+    // space_to_depth3d: [5, 3, 6, 10] at (2, 2, 2) with one front frame
+    // (the downsampler residual), group 4 + addend; a plain (1, 1, 1) pad;
+    // the patchify stride (1, 2, 5).
+    let (c, t, h, w) = (5, 3, 6, 10);
+    let x = r.normal(c * t * h * w);
+    for (name, stride, pad, group, with_add) in [
+        ("st2 front 1, group 4 + add", (2, 2, 2), (1, 0), 4, true),
+        ("pad 2/1", (1, 1, 1), (2, 1), 1, false),
+        ("patch 1x2x5", (1, 2, 5), (0, 0), 1, false),
+        ("temporal, front 1, group 2", (2, 1, 1), (1, 0), 2, false),
+    ] {
+        let tp = t + pad.0 + pad.1;
+        let n = c * stride.0 * stride.1 * stride.2 / group
+            * (tp / stride.0)
+            * (h / stride.1)
+            * (w / stride.2);
+        let add = r.normal(n);
+        let (gx, ga, go) = (be.upload(&x), be.upload(&add), be.alloc(n));
+        be.space_to_depth3d(
+            &gx,
+            c,
+            t,
+            h,
+            w,
+            stride,
+            pad,
+            group,
+            with_add.then_some(&ga),
+            &go,
+        );
+        let (cx, ca, co) = (cpu.upload(&x), cpu.upload(&add), cpu.alloc(n));
+        cpu.space_to_depth3d(
+            &cx,
+            c,
+            t,
+            h,
+            w,
+            stride,
+            pad,
+            group,
+            with_add.then_some(&ca),
+            &co,
+        );
+        p.record(
+            format!("space_to_depth3d {name}, [{c}, {t}, {h}, {w}]"),
+            be.download(&go),
+            cpu.download(&co),
+        );
+    }
+    for (name, stride, drop) in [
+        ("st2 drop 1", (2, 2, 2), 1),
+        ("spatial", (1, 2, 2), 0),
+        ("patch 1x4x4", (1, 4, 4), 0),
+    ] {
+        let (c, t, h, w) = (3, 3, 5, 7);
+        let prod = stride.0 * stride.1 * stride.2;
+        let x = r.normal(c * prod * t * h * w);
+        let n = c * (t * stride.0 - drop) * h * stride.1 * w * stride.2;
+        let (gx, go) = (be.upload(&x), be.alloc(n));
+        be.depth_to_space3d(&gx, c, t, h, w, stride, drop, &go);
+        let (cx, co) = (cpu.upload(&x), cpu.alloc(n));
+        cpu.depth_to_space3d(&cx, c, t, h, w, stride, drop, &co);
+        p.record(
+            format!("depth_to_space3d {name}, [{c}, {t}, {h}, {w}]"),
+            be.download(&go),
+            cpu.download(&co),
+        );
+    }
+}
+
+/// The tiny video VAE (`VaeConfig::tiny`, synthetic weights rounded to
+/// bf16 so that the f16 (WebGPU) and bf16 (CUDA) weight stores hold them
+/// exactly; unrounded, the storage alone moved the decode 2.3e-3): decode
+/// `[16, 2, 2, 2]` latents and encode `[3, 9, 64, 64]` pixels on the backend
+/// and on the CPU.
+fn vae_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::vae::{VaeConfig, VideoVae, Vol};
+    use ltx_core::weights::{Synthetic, WeightSource};
+    struct Bf16(Synthetic);
+    impl WeightSource for Bf16 {
+        fn contains(&self, name: &str) -> bool {
+            self.0.contains(name)
+        }
+        fn get(&self, name: &str, shape: &[usize]) -> ltx_core::Result<Vec<f32>> {
+            Ok(bf16_all(&self.0.get(name, shape)?))
+        }
+    }
+    fn run<C: Backend>(be: &C, z: &[f32], x: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let src = Bf16(Synthetic { seed: 7 });
+        let vae = VideoVae::load(be, VaeConfig::tiny(), &src, true, true).expect("tiny vae loads");
+        let zv = Vol {
+            buf: be.upload(z),
+            c: 16,
+            t: 2,
+            h: 2,
+            w: 2,
+        };
+        let frames = vae.decode(be, &zv).expect("tiny vae decodes");
+        let xv = Vol {
+            buf: be.upload(x),
+            c: 3,
+            t: 9,
+            h: 64,
+            w: 64,
+        };
+        let mean = vae.encode(be, &xv).expect("tiny vae encodes");
+        (be.download(&frames.buf), be.download(&mean.buf))
+    }
+    let mut r = Rng::new(98);
+    let z = bf16_all(&r.normal(16 * 2 * 2 * 2));
+    let x = bf16_all(&r.uniform(3 * 9 * 64 * 64, 1.0));
+    let (gf, gm) = run(p.be, &z, &x);
+    let (cf, cm) = run(&Cpu, &z, &x);
+    p.record("vae tiny decode [16, 2, 2, 2] → [3, 9, 64, 64]", gf, cf);
+    p.record(
+        "vae tiny encode [3, 9, 64, 64] → mean [16, 2, 2, 2]",
+        gm,
+        cm,
+    );
 }

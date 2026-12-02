@@ -3345,3 +3345,75 @@ extern "C" __global__ void fw_attn_wide(u64 q_, u64 k_, u64 v_, u64 out_, int he
         out[ob + 3] = bf(acc.w * inv);
     }
 }
+// ================================================================ ltx vae
+// Per location of [c, t, hw]: RMS (center 0) or LayerNorm (center 1) over the
+// c channels, · w[c] + b[c] where given, act; written to [c, front + t + back,
+// hw] with the edge frames replicated. One thread per input location.
+extern "C" __global__ void fw_ltx_channel_norm(u64 x_, u64 w_, u64 b_, u64 out_, int c, long n, int hw,
+                                               int t, int front, int back, int center, float eps, int act) {
+    const bf16_t *x = (const bf16_t*)x_, *w = (const bf16_t*)w_, *b = (const bf16_t*)b_;
+    bf16_t* out = (bf16_t*)out_;
+    const long l = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (l >= n) return;  // n = t·hw
+    float s = 0.0f, q = 0.0f;
+    for (int ci = 0; ci < c; ci++) {
+        const float v = ld(x, (long)ci * n + l);
+        s += v; q += v * v;
+    }
+    float mean = 0.0f, inv;
+    if (center) {
+        mean = s / (float)c;
+        inv = rsqrtf(fmaxf(q / (float)c - mean * mean, 0.0f) + eps);
+    } else {
+        inv = rsqrtf(q / (float)c + eps);
+    }
+    const int ti = (int)(l / hw);
+    const long j = l - (long)ti * hw;
+    const int tp = front + t + back;
+    const int o0 = ti == 0 ? 0 : ti + front;
+    const int o1 = ti == t - 1 ? tp - 1 : ti + front;
+    for (int ci = 0; ci < c; ci++) {
+        const float wc = w ? ld(w, ci) : 1.0f, bc = b ? ld(b, ci) : 0.0f;
+        const bf16_t y = bf(apply_act(act, (ld(x, (long)ci * n + l) - mean) * inv * wc + bc));
+        for (int o = o0; o <= o1; o++) out[((long)ci * tp + o) * hw + j] = y;
+    }
+}
+
+// Space-to-depth with a replicate time pad, a mean over `group` consecutive
+// output channels and an optional same-shaped addend (Backend::space_to_depth3d).
+extern "C" __global__ void fw_ltx_space_to_depth(u64 x_, u64 add_, u64 out_, long n, int t, int h, int w,
+                                                 int st, int sh, int sw, int front, int group,
+                                                 int ot, int oh, int ow) {
+    const bf16_t *x = (const bf16_t*)x_, *add = (const bf16_t*)add_;
+    bf16_t* out = (bf16_t*)out_;
+    const long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const int xo = (int)(i % ow), yo = (int)((i / ow) % oh), to = (int)((i / ((long)ow * oh)) % ot);
+    const long cc = i / ((long)ow * oh * ot);
+    float acc = 0.0f;
+    for (int j = 0; j < group; j++) {
+        const long ch = cc * group + j;
+        const int kw = (int)(ch % sw), kh = (int)((ch / sw) % sh), kt = (int)((ch / (sw * sh)) % st);
+        const long ci = ch / ((long)sw * sh * st);
+        int ti = to * st + kt - front;
+        ti = ti < 0 ? 0 : (ti > t - 1 ? t - 1 : ti);
+        acc += ld(x, ((ci * t + ti) * (long)h + yo * sh + kh) * w + xo * sw + kw);
+    }
+    float v = acc / (float)group;
+    if (add) v += ld(add, i);
+    out[i] = bf(v);
+}
+
+// Depth-to-space: [c·st·sh·sw, t, h, w] → [c, t·st − drop, h·sh, w·sw].
+extern "C" __global__ void fw_ltx_depth_to_space(u64 x_, u64 out_, long n, int t, int h, int w,
+                                                 int st, int sh, int sw, int drop, int ot, int oh, int ow) {
+    const bf16_t* x = (const bf16_t*)x_;
+    bf16_t* out = (bf16_t*)out_;
+    const long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const int xo = (int)(i % ow), yo = (int)((i / ow) % oh);
+    const int tf = (int)((i / ((long)ow * oh)) % ot) + drop;
+    const long co = i / ((long)ow * oh * ot);
+    const long ci = ((co * st + tf % st) * sh + yo % sh) * sw + xo % sw;
+    out[i] = x[((ci * t + tf / st) * (long)h + yo / sh) * w + xo / sw];
+}

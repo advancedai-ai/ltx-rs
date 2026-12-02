@@ -1712,6 +1712,148 @@ impl Backend for Cpu {
             }
         }
     }
+    // ---- ltx vae ----
+    fn channel_norm(
+        &self,
+        x: &CpuBuf,
+        c: usize,
+        t: usize,
+        hw: usize,
+        center: bool,
+        w: Option<&CpuBuf>,
+        b: Option<&CpuBuf>,
+        eps: f32,
+        act: Act,
+        pad_t: (usize, usize),
+        out: &CpuBuf,
+    ) {
+        assert!(t > 0);
+        let x = x.r();
+        let w = w.map(|v| v.r());
+        let b = b.map(|v| v.r());
+        let tp = pad_t.0 + t + pad_t.1;
+        assert!(x.len() >= c * t * hw);
+        // Normalised input frames, then replicated into the padded output.
+        let mut y = vec![0f32; c * t * hw];
+        let cols: Vec<(f32, f32)> = (0..t * hw)
+            .into_par_iter()
+            .map(|l| {
+                let (mut s, mut q) = (0f64, 0f64);
+                for ci in 0..c {
+                    let v = x[ci * t * hw + l] as f64;
+                    s += v;
+                    q += v * v;
+                }
+                let n = c as f64;
+                if center {
+                    let mean = s / n;
+                    let var = (q / n - mean * mean).max(0.0);
+                    (mean as f32, (1.0 / (var + eps as f64).sqrt()) as f32)
+                } else {
+                    (0.0, (1.0 / (q / n + eps as f64).sqrt()) as f32)
+                }
+            })
+            .collect();
+        y.par_chunks_mut(t * hw).enumerate().for_each(|(ci, row)| {
+            let (wc, bc) = (
+                w.as_ref().map_or(1.0, |w| w[ci]),
+                b.as_ref().map_or(0.0, |b| b[ci]),
+            );
+            for (l, o) in row.iter_mut().enumerate() {
+                let (m, inv) = cols[l];
+                *o = self::act(act, (x[ci * t * hw + l] - m) * inv * wc + bc);
+            }
+        });
+        let mut o = out.w();
+        assert!(o.len() >= c * tp * hw);
+        o[..c * tp * hw]
+            .par_chunks_mut(hw)
+            .enumerate()
+            .for_each(|(r, plane)| {
+                let (ci, i) = (r / tp, r % tp);
+                let ti = (i as isize - pad_t.0 as isize).clamp(0, t as isize - 1) as usize;
+                plane.copy_from_slice(&y[(ci * t + ti) * hw..][..hw]);
+            });
+    }
+
+    fn space_to_depth3d(
+        &self,
+        x: &CpuBuf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        pad_t: (usize, usize),
+        group: usize,
+        add: Option<&CpuBuf>,
+        out: &CpuBuf,
+    ) {
+        let (st, sh, sw) = stride;
+        let tp = pad_t.0 + t + pad_t.1;
+        assert!(t > 0 && tp % st == 0 && h % sh == 0 && w % sw == 0);
+        let full = c * st * sh * sw;
+        assert!(group > 0 && full % group == 0);
+        let co = full / group;
+        let (ot, oh, ow) = (tp / st, h / sh, w / sw);
+        let x = x.r();
+        let add = add.map(|a| a.r());
+        let mut o = out.w();
+        let n = co * ot * oh * ow;
+        o[..n].par_chunks_mut(ow).enumerate().for_each(|(r, row)| {
+            let yo = r % oh;
+            let to = (r / oh) % ot;
+            let cc = r / (oh * ot);
+            for (xo, v) in row.iter_mut().enumerate() {
+                let mut acc = 0f32;
+                for j in 0..group {
+                    let ch = cc * group + j;
+                    let kw = ch % sw;
+                    let kh = (ch / sw) % sh;
+                    let kt = (ch / (sw * sh)) % st;
+                    let ci = ch / (sw * sh * st);
+                    let tpi = to * st + kt;
+                    let ti = (tpi as isize - pad_t.0 as isize).clamp(0, t as isize - 1) as usize;
+                    acc += x[((ci * t + ti) * h + yo * sh + kh) * w + xo * sw + kw];
+                }
+                let mut val = acc / group as f32;
+                if let Some(a) = &add {
+                    val += a[((cc * ot + to) * oh + yo) * ow + xo];
+                }
+                *v = val;
+            }
+        });
+    }
+
+    fn depth_to_space3d(
+        &self,
+        x: &CpuBuf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        drop_front: usize,
+        out: &CpuBuf,
+    ) {
+        let (st, sh, sw) = stride;
+        assert!(drop_front < t * st);
+        let (ot, oh, ow) = (t * st - drop_front, h * sh, w * sw);
+        let x = x.r();
+        let mut o = out.w();
+        let n = c * ot * oh * ow;
+        o[..n].par_chunks_mut(ow).enumerate().for_each(|(r, row)| {
+            let yo = r % oh;
+            let tf = (r / oh) % ot + drop_front;
+            let co = r / (oh * ot);
+            let (ti, kt, yi, kh) = (tf / st, tf % st, yo / sh, yo % sh);
+            for (xo, v) in row.iter_mut().enumerate() {
+                let (xi, kw) = (xo / sw, xo % sw);
+                let ci = ((co * st + kt) * sh + kh) * sw + kw;
+                *v = x[((ci * t + ti) * h + yi) * w + xi];
+            }
+        });
+    }
 }
 
 #[cfg(test)]

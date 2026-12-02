@@ -8,3 +8,5 @@ pub mod connectors;
 pub mod linear;
 pub mod audio_vae;
 pub mod vocoder;
+
+pub mod vae;

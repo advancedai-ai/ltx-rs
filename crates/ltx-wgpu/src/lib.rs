@@ -48,6 +48,10 @@ const CONV3D_DIRECT: &str = include_str!("shaders/conv3d_direct.wgsl");
 const CONV1D: &str = include_str!("shaders/conv1d.wgsl");
 const CONVT1D: &str = include_str!("shaders/convt1d.wgsl");
 const BOX_ROWS: &str = include_str!("shaders/box_rows.wgsl");
+// ---- ltx vae ----
+const VAE_CHANNEL_NORM: &str = include_str!("shaders/vae_channel_norm.wgsl");
+const VAE_S2D: &str = include_str!("shaders/vae_space_to_depth.wgsl");
+const VAE_D2S: &str = include_str!("shaders/vae_depth_to_space.wgsl");
 const AUDIO_PIXEL_NORM: &str = include_str!("shaders/audio_pixel_norm.wgsl");
 const AUDIO_SPEC: &str = include_str!("shaders/audio_spec.wgsl");
 
@@ -2702,6 +2706,128 @@ impl Backend for Wgpu {
             );
             r0 += n;
         }
+    }
+
+    // ---- ltx vae ----
+    fn channel_norm(
+        &self,
+        x: &GBuf,
+        c: usize,
+        t: usize,
+        hw: usize,
+        center: bool,
+        w: Option<&GBuf>,
+        b: Option<&GBuf>,
+        eps: f32,
+        act: Act,
+        pad_t: (usize, usize),
+        out: &GBuf,
+    ) {
+        assert!(t > 0 && c * (t + pad_t.0 + pad_t.1) * hw <= out.len && c * t * hw <= x.len);
+        let pipe = self.pipeline("vae_channel_norm", || VAE_CHANNEL_NORM.to_string());
+        let act_code = match act {
+            Act::None => 0,
+            Act::GeluTanh => 1,
+            Act::GeluErf => 2,
+            Act::Silu => 3,
+        };
+        let p = [
+            c as u32,
+            t as u32,
+            hw as u32,
+            center as u32,
+            w.is_some() as u32,
+            b.is_some() as u32,
+            act_code,
+            pad_t.0 as u32,
+            pad_t.1 as u32,
+            eps.to_bits(),
+        ];
+        let d = &self.dummy;
+        self.dispatch(
+            &pipe,
+            &p,
+            &[x, w.unwrap_or(d), b.unwrap_or(d), out],
+            Self::grid((t * hw).div_ceil(256)),
+        );
+    }
+
+    fn space_to_depth3d(
+        &self,
+        x: &GBuf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        pad_t: (usize, usize),
+        group: usize,
+        add: Option<&GBuf>,
+        out: &GBuf,
+    ) {
+        let (st, sh, sw) = stride;
+        let tp = pad_t.0 + t + pad_t.1;
+        assert!(t > 0 && tp % st == 0 && h % sh == 0 && w % sw == 0);
+        let full = c * st * sh * sw;
+        assert!(group > 0 && full % group == 0);
+        let (ot, oh, ow) = (tp / st, h / sh, w / sw);
+        let n = full / group * ot * oh * ow;
+        assert!(n <= out.len && c * t * h * w <= x.len);
+        let pipe = self.pipeline("vae_space_to_depth", || VAE_S2D.to_string());
+        let p = [
+            n as u32,
+            t as u32,
+            h as u32,
+            w as u32,
+            st as u32,
+            sh as u32,
+            sw as u32,
+            pad_t.0 as u32,
+            group as u32,
+            add.is_some() as u32,
+            ot as u32,
+            oh as u32,
+            ow as u32,
+        ];
+        self.dispatch(
+            &pipe,
+            &p,
+            &[x, add.unwrap_or(&self.dummy), out],
+            Self::grid(n.div_ceil(256)),
+        );
+    }
+
+    fn depth_to_space3d(
+        &self,
+        x: &GBuf,
+        c: usize,
+        t: usize,
+        h: usize,
+        w: usize,
+        stride: (usize, usize, usize),
+        drop_front: usize,
+        out: &GBuf,
+    ) {
+        let (st, sh, sw) = stride;
+        assert!(drop_front < t * st);
+        let (ot, oh, ow) = (t * st - drop_front, h * sh, w * sw);
+        let n = c * ot * oh * ow;
+        assert!(n <= out.len && c * st * sh * sw * t * h * w <= x.len);
+        let pipe = self.pipeline("vae_depth_to_space", || VAE_D2S.to_string());
+        let p = [
+            n as u32,
+            t as u32,
+            h as u32,
+            w as u32,
+            st as u32,
+            sh as u32,
+            sw as u32,
+            drop_front as u32,
+            ot as u32,
+            oh as u32,
+            ow as u32,
+        ];
+        self.dispatch(&pipe, &p, &[x, out], Self::grid(n.div_ceil(256)));
     }
 }
 
