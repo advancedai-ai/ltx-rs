@@ -1844,6 +1844,7 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
         p.op("clamp", |r| r.clamp(&big, -1.0, 1.0));
     }
     dit_ops(p);
+    text_ops(p, rng);
 }
 
 /// The DiT's ops (`head_split_rope_heads`, `head_gate`), on their own RNG so
@@ -1865,6 +1866,28 @@ fn dit_ops<B: Backend>(p: &mut Pair<'_, B>) {
         let x = rng.normal(rows * heads * hd);
         let lg = rng.uniform(rows * heads, 4.0);
         p.op(format!("head_gate {rows}x{heads}x{hd}"), |r| r.head_gate(&x, rows, heads, hd, &lg));
+    }
+}
+
+// ---- ltx text ----
+/// The text encoder's wide heads (Gemma 4: 256 on sliding layers, 512 with
+/// one KV head on full layers): `attention` past d 128, chunk edges (128 keys)
+/// crossed, GQA, causal with sk ≥ sq.
+fn text_ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
+    for &(heads, kv, sq, sk, d, causal) in &[
+        (4, 2, 70, 70, 256, true),
+        (3, 1, 130, 130, 512, true),
+        (2, 2, 37, 200, 256, false),
+        (4, 1, 20, 140, 512, true),
+        (2, 1, 5, 5, 132, false),
+    ] {
+        let q = rng.normal(heads * sq * d);
+        let k = rng.normal(kv * sk * d);
+        let v = rng.normal(kv * sk * d);
+        p.op(
+            format!("attention (wide) h{heads} kv{kv} {sq}x{sk} d{d} causal={causal}"),
+            |r| r.attention(&q, &k, &v, heads, kv, sq, sk, d, causal),
+        );
     }
 }
 
@@ -1920,6 +1943,7 @@ pub fn synth_nvfp4(w: &[f32], rows: usize, cols: usize) -> Nvfp4 {
 fn models<B: Backend>(p: &mut Pair<'_, B>) {
     audio_models(p);
     dit_model(p);
+    text_models(p);
 }
 
 /// The ltx audio ops (`pixel_norm`, `stft_magnitude`, `log_clamp`) on
@@ -2008,7 +2032,6 @@ fn audio_models<B: Backend>(p: &mut Pair<'_, B>) {
         cpu.download(&wc)[..2 * on].to_vec(),
     );
 
-    dit_model(p);
 }
 
 /// The tiny DiT (synthetic weights) on mixed per-token timesteps, keyframes
@@ -2070,4 +2093,28 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
         let want = run(&Cpu, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross);
         p.record(format!("ltx dit tiny (cross timestep {cross})"), got, want);
     }
+
+}
+
+// ---- ltx text ----
+/// The tiny text connectors (synthetic weights) on random stacked states:
+/// 11 real rows of 16, registers after.
+fn text_models<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::connectors::{Connectors, ConnectorsConfig};
+    let cfg = ConnectorsConfig::tiny();
+    let src = ltx_core::weights::Synthetic { seed: 7 };
+    let (n, t) = (11, 16);
+    let x = Rng::new(9).normal(cfg.text_proj_in_factor * n * cfg.caption_channels);
+    let cpu = Cpu;
+    let want = {
+        let c = Connectors::load(&cpu, &src, cfg).expect("tiny connectors (cpu)");
+        let ctx = c.forward_stacked(&cpu, &cpu.upload(&x), n, t).unwrap();
+        (cpu.download(&ctx.video), cpu.download(&ctx.audio))
+    };
+    let be = p.be;
+    let c = Connectors::load(be, &src, cfg).expect("tiny connectors");
+    let ctx = c.forward_stacked(be, &be.upload(&x), n, t).unwrap();
+    let (gv, ga) = (be.download(&ctx.video), be.download(&ctx.audio));
+    p.record("text connectors tiny (video)", gv, want.0);
+    p.record("text connectors tiny (audio)", ga, want.1);
 }
