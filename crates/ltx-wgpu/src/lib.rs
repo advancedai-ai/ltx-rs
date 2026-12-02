@@ -51,6 +51,10 @@ const BOX_ROWS: &str = include_str!("shaders/box_rows.wgsl");
 const AUDIO_PIXEL_NORM: &str = include_str!("shaders/audio_pixel_norm.wgsl");
 const AUDIO_SPEC: &str = include_str!("shaders/audio_spec.wgsl");
 
+// ---- ltx dit ----
+const HEAD_SPLIT_ROPE_HEADS: &str = include_str!("shaders/head_split_rope_heads.wgsl");
+const HEAD_GATE: &str = include_str!("shaders/head_gate.wgsl");
+
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
 const F16_MIN_ROWS: usize = 1024;
@@ -2612,6 +2616,86 @@ impl Backend for Wgpu {
         let pipe = self.pipeline("audio_spec", || AUDIO_SPEC.to_string());
         let p = [1, 1, 1, n as u32, lo.to_bits(), 0, 0, 0];
         self.dispatch(&pipe, &p, &[&self.dummy, x], Self::grid(n.div_ceil(256)));
+    }
+    // ---- ltx dit ----
+    fn head_split_rope_heads(
+        &self,
+        src: &GBuf,
+        rows: usize,
+        stride: usize,
+        col_off: usize,
+        heads: usize,
+        hd: usize,
+        cos: &GBuf,
+        sin: &GBuf,
+        rot: usize,
+        out: &GBuf,
+    ) {
+        assert!(rot.is_multiple_of(2) && rot <= hd);
+        assert!(heads * rows * hd <= out.len && rows * heads * (rot / 2) <= cos.len);
+        let pipe = self.pipeline("head_split_rope_heads", || HEAD_SPLIT_ROPE_HEADS.to_string());
+        let chunk = if (src.len as u64) * 4 <= self.max_binding_bytes() {
+            rows
+        } else {
+            self.row_chunk(&[stride])
+        };
+        let mut r0 = 0;
+        while r0 < rows {
+            let n = chunk.min(rows - r0);
+            let (sr, rem) = if chunk == rows {
+                (None, 0)
+            } else {
+                let (r, rem) = self.sub_range(r0 * stride, n * stride);
+                (Some(r), rem)
+            };
+            let p = [
+                n as u32,
+                stride as u32,
+                (col_off + rem) as u32,
+                heads as u32,
+                hd as u32,
+                rot as u32,
+                r0 as u32,
+                rows as u32,
+            ];
+            self.dispatch_ranges(
+                &pipe,
+                &p,
+                &[(src, sr), (cos, None), (sin, None), (out, None)],
+                Self::grid(n),
+            );
+            r0 += n;
+        }
+    }
+
+    fn head_gate(&self, x: &GBuf, rows: usize, heads: usize, hd: usize, logits: &GBuf) {
+        let width = heads * hd;
+        assert!(rows * width <= x.len && rows * heads <= logits.len);
+        let pipe = self.pipeline("head_gate", || HEAD_GATE.to_string());
+        let chunk = if (x.len as u64) * 4 <= self.max_binding_bytes() {
+            rows
+        } else {
+            self.row_chunk(&[width])
+        };
+        let mut r0 = 0;
+        while r0 < rows {
+            let n = chunk.min(rows - r0);
+            let ((xr, xo), (lr, lo)) = if chunk == rows {
+                ((None, 0), (None, 0))
+            } else {
+                let (a, ao) = self.sub_range(r0 * width, n * width);
+                let (b, bo) = self.sub_range(r0 * heads, n * heads);
+                ((Some(a), ao), (Some(b), bo))
+            };
+            let p = [(n * width) as u32, hd as u32, xo as u32, lo as u32];
+            self.dispatch_ranges(
+                &pipe,
+                &p,
+                &[(x, xr), (logits, lr)],
+                Self::grid((n * width).div_ceil(256)),
+            );
+            r0 += n;
+        }
     }
 }
 

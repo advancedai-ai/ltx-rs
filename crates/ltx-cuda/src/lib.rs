@@ -339,6 +339,10 @@ struct Kernels {
     pixel_norm: CudaFunction,
     stft_magnitude: CudaFunction,
     log_clamp: CudaFunction,
+
+    // ---- ltx dit ----
+    head_split_rope_heads: CudaFunction,
+    head_gate: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -994,6 +998,10 @@ impl Cuda {
             pixel_norm: get("fw_pixel_norm")?,
             stft_magnitude: get("fw_stft_magnitude")?,
             log_clamp: get("fw_log_clamp")?,
+
+            // ---- ltx dit ----
+            head_split_rope_heads: get("fw_head_split_rope_heads")?,
+            head_gate: get("fw_head_gate")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1423,7 +1431,13 @@ impl Cuda {
             (&k.conv3d, "conv3d (scalar)"),
             (&k.conv3d_mma, "conv3d (mma)"),
         ];
+        // ---- ltx dit ----
+        let ltx: [(&CudaFunction, &'static str); 2] = [
+            (&k.head_split_rope_heads, "head_split (per-head rope)"),
+            (&k.head_gate, "attention head gate"),
+        ];
         all.iter()
+            .chain(ltx.iter())
             .find(|(g, _)| std::ptr::eq(*g, f))
             .map_or("kernel", |(_, n)| n)
     }
@@ -4494,6 +4508,66 @@ impl Backend for Cuda {
             Self::elems(n),
             (256, 1, 1),
             &[Arg::P(self.ptr(x)), Arg::L(n as i64), Arg::F(lo)],
+        );
+    }
+
+    // ---- ltx dit ----
+    fn head_split_rope_heads(
+        &self,
+        src: &CuBuf,
+        rows: usize,
+        stride: usize,
+        col_off: usize,
+        heads: usize,
+        hd: usize,
+        cos: &CuBuf,
+        sin: &CuBuf,
+        rot: usize,
+        out: &CuBuf,
+    ) {
+        assert!(rot.is_multiple_of(2) && rot <= hd);
+        assert!(cos.f32 && sin.f32, "RoPE tables must come from upload_table");
+        assert!(heads * rows * hd <= out.len);
+        assert!(rows * heads * (rot / 2) <= cos.len && rows * heads * (rot / 2) <= sin.len);
+        assert!(rows == 0 || (rows - 1) * stride + col_off + heads * hd <= src.len);
+        if rows == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.head_split_rope_heads,
+            (rows as u32, 1, 1),
+            (256, 1, 1),
+            &[
+                Arg::P(self.ptr(src)),
+                Arg::P(self.ptr(out)),
+                Arg::I(rows as i32),
+                Arg::I(stride as i32),
+                Arg::I(col_off as i32),
+                Arg::I(heads as i32),
+                Arg::I(hd as i32),
+                Arg::P(self.ptr(cos)),
+                Arg::P(self.ptr(sin)),
+                Arg::I(rot as i32),
+            ],
+        );
+    }
+
+    fn head_gate(&self, x: &CuBuf, rows: usize, heads: usize, hd: usize, logits: &CuBuf) {
+        let n = rows * heads * hd;
+        assert!(n <= x.len && rows * heads <= logits.len && !logits.f32);
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.head_gate,
+            Self::elems(n),
+            (256, 1, 1),
+            &[
+                Arg::P(self.ptr(x)),
+                Arg::P(self.ptr(logits)),
+                Arg::L(n as i64),
+                Arg::I(hd as i32),
+            ],
         );
     }
 }

@@ -911,4 +911,31 @@ pub trait Backend {
 
     /// In place: `x = ln(max(x, lo))` over `n` elements (log-mel).
     fn log_clamp(&self, x: &Self::Buf, n: usize, lo: f32);
+
+    // ---- ltx dit ----
+    /// [`Backend::head_split`] with a RoPE table per head and no norm (LTX's
+    /// "split" RoPE hands every head its own slice of the frequency vector):
+    /// columns `[col_off, col_off + heads·head_dim)` of `src` (`rows` rows of
+    /// width `src_stride`) → `out` `[heads, rows, head_dim]`, rotate-half over
+    /// the first `rot` channels of head `h` with `cos` / `sin` `[rows, heads,
+    /// rot / 2]` (f32 tables from [`Backend::upload_table`]):
+    /// `(x₁, x₂) → (x₁·c − x₂·s, x₂·c + x₁·s)`, `x₂ = x₁ + rot/2`.
+    #[allow(clippy::too_many_arguments)]
+    fn head_split_rope_heads(
+        &self,
+        src: &Self::Buf,
+        rows: usize,
+        src_stride: usize,
+        col_off: usize,
+        heads: usize,
+        head_dim: usize,
+        cos: &Self::Buf,
+        sin: &Self::Buf,
+        rot: usize,
+        out: &Self::Buf,
+    );
+
+    /// In place on `x` `[rows, heads·head_dim]`: `x[r, h·head_dim + c] *=
+    /// 2·σ(logits[r·heads + h])` (LTX's gated attention, per head).
+    fn head_gate(&self, x: &Self::Buf, rows: usize, heads: usize, head_dim: usize, logits: &Self::Buf);
 }

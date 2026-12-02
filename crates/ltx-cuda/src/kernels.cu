@@ -3223,3 +3223,44 @@ extern "C" __global__ void fw_log_clamp(u64 x_, long n, float lo) {
     if (i >= n) return;
     x[i] = bf(logf(fmaxf(ld(x, i), lo)));
 }
+// ---- ltx dit ----------------------------------------------------------------
+// head_split without a norm and with a RoPE table per head (LTX's split RoPE):
+// one block per token; columns [col_off, col_off + heads·hd) of row r →
+// out [heads, rows, hd]; rotate-half over the first `rot` channels of head h
+// with f32 cos/sin [rows, heads, rot/2].
+extern "C" __global__ void fw_head_split_rope_heads(u64 src_, u64 out_, int rows, int stride, int col_off,
+                                                    int heads, int hd, u64 cos_, u64 sin_, int rot) {
+    const bf16_t* src = (const bf16_t*)src_;
+    const float *cs = (const float*)cos_, *sn = (const float*)sin_;
+    bf16_t* out = (bf16_t*)out_;
+    const int r = blockIdx.x;
+    if (r >= rows) return;
+    const int width = heads * hd;
+    const long base = (long)r * stride + col_off;
+    const int half = rot / 2;
+    for (int j = threadIdx.x; j < width; j += blockDim.x) {
+        const int hh = j / hd, c = j - hh * hd;
+        if (c >= half && c < rot) continue;  // written by the partner channel
+        const float x1 = ld(src, base + j);
+        const long o = ((long)hh * rows + r) * hd + c;
+        if (c < half) {
+            const float x2 = ld(src, base + j + half);
+            const long ti = ((long)r * heads + hh) * half + c;
+            const float co = cs[ti], si = sn[ti];
+            out[o] = bf(x1 * co - x2 * si);
+            out[o + half] = bf(x2 * co + x1 * si);
+        } else {
+            out[o] = bf(x1);
+        }
+    }
+}
+
+// In place on x [rows, heads·hd]: x[r, h·hd + c] *= 2·sigmoid(logits[r·heads + h]).
+extern "C" __global__ void fw_head_gate(u64 x_, u64 lg_, long n, int hd) {
+    bf16_t* x = (bf16_t*)x_;
+    const bf16_t* lg = (const bf16_t*)lg_;
+    const long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float gate = 2.0f / (1.0f + expf(-ld(lg, i / hd)));
+    x[i] = bf(ld(x, i) * gate);
+}
