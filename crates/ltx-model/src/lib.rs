@@ -2,3 +2,5 @@
 
 pub mod check;
 pub mod linear;
+pub mod audio_vae;
+pub mod vocoder;

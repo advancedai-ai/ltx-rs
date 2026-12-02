@@ -48,6 +48,8 @@ const CONV3D_DIRECT: &str = include_str!("shaders/conv3d_direct.wgsl");
 const CONV1D: &str = include_str!("shaders/conv1d.wgsl");
 const CONVT1D: &str = include_str!("shaders/convt1d.wgsl");
 const BOX_ROWS: &str = include_str!("shaders/box_rows.wgsl");
+const AUDIO_PIXEL_NORM: &str = include_str!("shaders/audio_pixel_norm.wgsl");
+const AUDIO_SPEC: &str = include_str!("shaders/audio_spec.wgsl");
 
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
@@ -2584,6 +2586,32 @@ impl Backend for Wgpu {
             None,
             None,
         );
+    }
+
+    // ---- ltx audio ----
+    fn pixel_norm(&self, x: &GBuf, c: usize, inner: usize, eps: f32, act: Act, out: &GBuf) {
+        let pipe = self.pipeline("audio_pixel_norm", || AUDIO_PIXEL_NORM.to_string());
+        let act_code = match act {
+            Act::None => 0,
+            Act::GeluTanh => 1,
+            Act::GeluErf => 2,
+            Act::Silu => 3,
+        };
+        let p = [c as u32, inner as u32, act_code, eps.to_bits()];
+        self.dispatch(&pipe, &p, &[x, out], Self::grid(inner.div_ceil(256)));
+    }
+
+    fn stft_magnitude(&self, spec: &GBuf, groups: usize, nf: usize, len: usize, out: &GBuf) {
+        let pipe = self.pipeline("audio_spec", || AUDIO_SPEC.to_string());
+        let n = groups * nf * len;
+        let p = [0, nf as u32, len as u32, n as u32, 0, 0, 0, 0];
+        self.dispatch(&pipe, &p, &[spec, out], Self::grid(n.div_ceil(256)));
+    }
+
+    fn log_clamp(&self, x: &GBuf, n: usize, lo: f32) {
+        let pipe = self.pipeline("audio_spec", || AUDIO_SPEC.to_string());
+        let p = [1, 1, 1, n as u32, lo.to_bits(), 0, 0, 0];
+        self.dispatch(&pipe, &p, &[&self.dummy, x], Self::grid(n.div_ceil(256)));
     }
 }
 
