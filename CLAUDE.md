@@ -12,9 +12,31 @@ State and invariants only; the reasoning is in `docs/design.md`.
   means: CPU reference, WGSL kernel, CUDA kernel, and a case in
   `ltx-model/src/check.rs`, all in the same change.
 - The CPU backend is ground truth. GPU code is trusted only after
-  `ltx check --backend <b>` passes on that hardware. The forked op suite
-  passes on lavapipe (WebGPU) and NVRTC-compiles for sm_80 / 89 / 100 / 120;
-  nothing has run on a real GPU here yet.
+  `ltx check --backend <b>` passes on that hardware. 187 op + tiny-model
+  checks pass on lavapipe (WebGPU) and the CUDA kernels NVRTC-compile for
+  sm_80 / 89 / 100 / 120; **nothing has run on a real GPU or on the real
+  weights yet** (manifests are checked against the released files' headers
+  and index lists, no weights downloaded).
+- Components (`ltx-model` unless noted), each at ≤ 5e-6 of diffusers 0.43.0
+  on the CPU: `dit` (+ `dit_rope`), `connectors`, `vae` (encode + decode),
+  `audio_vae` (decoder only; the encoder is unported, only audio
+  conditioning needs it), `vocoder` (+ BWE to 48 kHz), `ltx-text` (Gemma 4
+  + tokenizer: no BOS, left padding never computed — the connectors
+  replace pad rows with registers and hand the DiT an all-ones mask over
+  1024 rows). `pipeline` is `LTX2ConditionPipeline` with guidance off,
+  matched end to end (`tests/parity_pipeline.rs`: index-0 condition, and
+  appended keyframes at strengths < 1). Not ported: guidance (CFG / STG /
+  modality), the two-stage latent upsampler, DFR, the prompt enhancer, the
+  duration head, the CRF re-compression of single-image conditions.
+- New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
+  `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
+  `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), and attention for
+  head dims 128–512 (`fw_attn_wide`, Gemma). Fresh audio noise is NOT
+  scaled by σ₀ (diffusers' `prepare_audio_latents`); video noise is.
+- CLI: `ltx check | plan | generate | chain`; `--synthetic` runs the tiny
+  configs on synthetic weights through the whole path
+  (`crates/ltx-cli/tests/synthetic.rs`). `chain` needs clips of at least
+  two overlaps when audio is on (the stitcher's sync contract).
 - The reference is diffusers 0.43.0's `pipelines/ltx2` +
   `models/transformers/transformer_ltx2.py` + `autoencoder_kl_ltx2*.py`, and
   transformers' Gemma 4 for the text encoder. Every model module is held to
