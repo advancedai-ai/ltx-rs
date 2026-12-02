@@ -1618,6 +1618,54 @@ impl Backend for Cpu {
             *v = v.clamp(lo, hi);
         }
     }
+
+    // ---- ltx dit ----
+    fn head_split_rope_heads(
+        &self,
+        src: &CpuBuf,
+        rows: usize,
+        stride: usize,
+        col_off: usize,
+        heads: usize,
+        hd: usize,
+        cos: &CpuBuf,
+        sin: &CpuBuf,
+        rot: usize,
+        out: &CpuBuf,
+    ) {
+        assert!(rot.is_multiple_of(2) && rot <= hd);
+        let (src, c, s) = (src.r(), cos.r(), sin.r());
+        let half = rot / 2;
+        let mut out = out.w();
+        for r in 0..rows {
+            let x = &src[r * stride + col_off..][..heads * hd];
+            for h in 0..heads {
+                let xh = &x[h * hd..][..hd];
+                let o = &mut out[(h * rows + r) * hd..][..hd];
+                o.copy_from_slice(xh);
+                let t = (r * heads + h) * half;
+                for i in 0..half {
+                    let (cv, sv) = (c[t + i], s[t + i]);
+                    let (x1, x2) = (xh[i], xh[half + i]);
+                    o[i] = x1 * cv - x2 * sv;
+                    o[half + i] = x2 * cv + x1 * sv;
+                }
+            }
+        }
+    }
+
+    fn head_gate(&self, x: &CpuBuf, rows: usize, heads: usize, hd: usize, logits: &CpuBuf) {
+        let g = logits.r();
+        let mut x = x.w();
+        for r in 0..rows {
+            for h in 0..heads {
+                let gate = 2.0 / (1.0 + (-g[r * heads + h]).exp());
+                for v in x[(r * heads + h) * hd..][..hd].iter_mut() {
+                    *v *= gate;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
