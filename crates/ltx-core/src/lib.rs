@@ -6,10 +6,14 @@
 //! which forked fastwan-rs). Nothing here allocates device memory.
 
 pub mod backend;
+pub mod chain;
 pub mod export;
 pub mod lora;
+pub mod plan;
 pub mod quant;
 pub mod rng;
+pub mod schedule;
+pub mod stitch;
 pub mod vsa;
 pub mod weights;
 
