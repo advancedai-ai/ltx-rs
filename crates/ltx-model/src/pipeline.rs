@@ -52,6 +52,19 @@ pub struct Output {
     pub sample_rate: usize,
 }
 
+/// The denoising loop's result, before any decode.
+pub struct Denoised {
+    /// Packed video latents `[tokens, in_channels]`, appended keyframe
+    /// tokens included (normalised; the decode drops the keyframe rows).
+    pub latents: Vec<f32>,
+    /// Packed audio latents `[audio_frames, audio_in_channels]` (normalised).
+    pub audio: Vec<f32>,
+    /// `(frames, height, width)` of the video latent.
+    pub latent: (usize, usize, usize),
+    pub base_tokens: usize,
+    pub audio_frames: usize,
+}
+
 /// Per-stage wall time, seconds.
 #[derive(Debug, Clone, Default)]
 pub struct Timings {
@@ -169,6 +182,37 @@ impl<B: Backend> Pipeline<B> {
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Output> {
+        let d = self.denoise(be, ctx, req, timings, on_step)?;
+        let td = std::time::Instant::now();
+        let px = self.decode_video(be, &d)?;
+        let frames = to_frames(&be.download(&px.buf), px.t, px.h, px.w);
+        timings.decode_s = td.elapsed().as_secs_f64();
+        let ta = std::time::Instant::now();
+        let (audio, sample_rate) = match req.audio {
+            true => match self.decode_audio(be, &d) {
+                Some((a, r)) => (Some(a), r),
+                None => (None, 0),
+            },
+            false => (None, 0),
+        };
+        timings.audio_s = ta.elapsed().as_secs_f64();
+        Ok(Output {
+            frames,
+            audio,
+            sample_rate,
+        })
+    }
+
+    /// Conditions, initial state and the denoising loop (`prepare_latents`
+    /// through the scheduler steps of `__call__`).
+    pub fn denoise(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        req: &Request,
+        timings: &mut Timings,
+        on_step: &mut dyn FnMut(usize, usize),
+    ) -> Result<Denoised> {
         let g = &req.geometry;
         let cfg = &self.dit.cfg;
         let lc = cfg.in_channels;
@@ -249,10 +293,10 @@ impl<B: Backend> Pipeline<B> {
             .collect();
         let na = g.audio_frames();
         let la = cfg.audio_in_channels;
+        // The audio starts from the raw draw, not scaled by σ0: diffusers'
+        // `prepare_audio_latents` applies `noise_scale` only to supplied
+        // audio latents (`_create_noised_state`), never to fresh noise.
         let mut xa = audio_noise;
-        for v in &mut xa {
-            *v *= sigma0;
-        }
 
         // 3. Positions: the base grid, then any keyframe tokens.
         let mut coords = cfg.video_coords(lf, lh, lw, g.fps);
@@ -306,13 +350,25 @@ impl<B: Backend> Pipeline<B> {
             on_step(i + 1, steps);
         }
 
-        // 5. Decode the base tokens.
-        let td = std::time::Instant::now();
-        let rows = be.upload(&x[..plan.base_tokens * lc]);
-        let z = be.alloc(lc * plan.base_tokens);
+        Ok(Denoised {
+            latents: x,
+            audio: xa,
+            latent: (lf, lh, lw),
+            base_tokens: plan.base_tokens,
+            audio_frames: na,
+        })
+    }
+
+    /// The base tokens, denormalised and decoded: `[3, F, H, W]` in about
+    /// `[-1, 1]` (unclamped; [`to_frames`] maps it to u8).
+    pub fn decode_video(&self, be: &B, d: &Denoised) -> Result<Vol<B>> {
+        let lc = self.dit.cfg.in_channels;
+        let (lf, lh, lw) = d.latent;
+        let rows = be.upload(&d.latents[..d.base_tokens * lc]);
+        let z = be.alloc(lc * d.base_tokens);
         be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
-        self.vae.denormalize(be, &z, plan.base_tokens);
-        let px = self.vae.decode(
+        self.vae.denormalize(be, &z, d.base_tokens);
+        self.vae.decode(
             be,
             &Vol {
                 buf: z,
@@ -321,27 +377,17 @@ impl<B: Backend> Pipeline<B> {
                 h: lh,
                 w: lw,
             },
-        )?;
-        let frames = to_frames(&be.download(&px.buf), px.t, px.h, px.w);
-        timings.decode_s = td.elapsed().as_secs_f64();
+        )
+    }
 
-        // 6. The soundtrack.
-        let ta = std::time::Instant::now();
-        let (audio, sample_rate) = match (&self.audio_vae, &self.vocoder, req.audio) {
-            (Some(avae), Some(voc), true) => {
-                let (mel, mf) = avae.decode_packed(be, &be.upload(&xa), na);
-                let (wave, ns) = voc.forward(be, &mel, mf);
-                let ch = voc.cfg.vocoder.out_channels;
-                let w = be.download(&wave);
-                (Some(Audio::new(ch, w[..ch * ns].to_vec())), voc.cfg.output_sampling_rate)
-            }
-            _ => (None, 0),
-        };
-        timings.audio_s = ta.elapsed().as_secs_f64();
-        Ok(Output {
-            frames,
-            audio,
-            sample_rate,
-        })
+    /// The soundtrack (`[channels, samples]` and its rate), when the audio
+    /// VAE and the vocoder are loaded.
+    pub fn decode_audio(&self, be: &B, d: &Denoised) -> Option<(Audio, usize)> {
+        let (avae, voc) = (self.audio_vae.as_ref()?, self.vocoder.as_ref()?);
+        let (mel, mf) = avae.decode_packed(be, &be.upload(&d.audio), d.audio_frames);
+        let (wave, ns) = voc.forward(be, &mel, mf);
+        let ch = voc.cfg.vocoder.out_channels;
+        let w = be.download(&wave);
+        Some((Audio::new(ch, w[..ch * ns].to_vec()), voc.cfg.output_sampling_rate))
     }
 }
