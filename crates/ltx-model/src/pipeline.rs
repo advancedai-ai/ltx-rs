@@ -293,10 +293,10 @@ impl<B: Backend> Pipeline<B> {
             .collect();
         let na = g.audio_frames();
         let la = cfg.audio_in_channels;
+        // The audio starts from the raw draw, not scaled by σ0: diffusers'
+        // `prepare_audio_latents` applies `noise_scale` only to supplied
+        // audio latents (`_create_noised_state`), never to fresh noise.
         let mut xa = audio_noise;
-        for v in &mut xa {
-            *v *= sigma0;
-        }
 
         // 3. Positions: the base grid, then any keyframe tokens.
         let mut coords = cfg.video_coords(lf, lh, lw, g.fps);
