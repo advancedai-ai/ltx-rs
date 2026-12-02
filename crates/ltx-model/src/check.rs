@@ -304,6 +304,21 @@ pub trait ErasedBackend {
     ) -> Vec<f32>;
     fn tanh_clamp(&self, x: &[f32], s: f32) -> Vec<f32>;
     fn clamp(&self, x: &[f32], lo: f32, hi: f32) -> Vec<f32>;
+    // ---- ltx dit ----
+    #[allow(clippy::too_many_arguments)]
+    fn head_split_rope_heads(
+        &self,
+        src: &[f32],
+        rows: usize,
+        stride: usize,
+        col: usize,
+        heads: usize,
+        hd: usize,
+        cos: &[f32],
+        sin: &[f32],
+        rot: usize,
+    ) -> Vec<f32>;
+    fn head_gate(&self, x: &[f32], rows: usize, heads: usize, hd: usize, logits: &[f32]) -> Vec<f32>;
 }
 
 /// A weight in one of the formats the backends accept.
@@ -925,6 +940,31 @@ impl<B: Backend> ErasedBackend for BackendRunner<'_, B> {
         let be = self.0;
         let gx = be.upload(x);
         be.clamp(&gx, x.len(), lo, hi);
+        be.download(&gx)
+    }
+    // ---- ltx dit ----
+    fn head_split_rope_heads(
+        &self,
+        src: &[f32],
+        rows: usize,
+        stride: usize,
+        col: usize,
+        heads: usize,
+        hd: usize,
+        cos: &[f32],
+        sin: &[f32],
+        rot: usize,
+    ) -> Vec<f32> {
+        let be = self.0;
+        let (gs, gc, gn) = (be.upload(src), be.upload_table(cos), be.upload_table(sin));
+        let o = be.alloc(heads * rows * hd);
+        be.head_split_rope_heads(&gs, rows, stride, col, heads, hd, &gc, &gn, rot, &o);
+        be.download(&o)
+    }
+    fn head_gate(&self, x: &[f32], rows: usize, heads: usize, hd: usize, logits: &[f32]) -> Vec<f32> {
+        let be = self.0;
+        let (gx, gl) = (be.upload(x), be.upload(logits));
+        be.head_gate(&gx, rows, heads, hd, &gl);
         be.download(&gx)
     }
 }
@@ -1802,6 +1842,29 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
         p.op("tanh_clamp", |r| r.tanh_clamp(&big, 3.0));
         p.op("clamp", |r| r.clamp(&big, -1.0, 1.0));
     }
+    dit_ops(p);
+}
+
+/// The DiT's ops (`head_split_rope_heads`, `head_gate`), on their own RNG so
+/// the other cases keep their draws.
+fn dit_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    let mut rng = Rng::new(0x17_d17);
+    // Per-head split RoPE: 3 heads of 32 out of a wider row at an offset,
+    // full rotation (LTX) and a partial one; 2 heads of 64 (the a2v shape).
+    for &(rows, heads, hd, rot) in &[(23, 3, 32, 32), (37, 3, 32, 24), (5, 2, 64, 64), (130, 4, 128, 128)] {
+        let stride = 2 * heads * hd + 3;
+        let src = rng.normal(rows * stride);
+        let cos = rng.uniform(rows * heads * rot / 2, 1.0);
+        let sin = rng.uniform(rows * heads * rot / 2, 1.0);
+        p.op(format!("head_split_rope_heads {rows}x{heads}x{hd} rot {rot}"), |r| {
+            r.head_split_rope_heads(&src, rows, stride, heads * hd + 1, heads, hd, &cos, &sin, rot)
+        });
+    }
+    for &(rows, heads, hd) in &[(1, 1, 8), (37, 3, 32), (300, 32, 64)] {
+        let x = rng.normal(rows * heads * hd);
+        let lg = rng.uniform(rows * heads, 4.0);
+        p.op(format!("head_gate {rows}x{heads}x{hd}"), |r| r.head_gate(&x, rows, heads, hd, &lg));
+    }
 }
 
 /// A deterministic NVFP4 matrix: quantize `w` to E2M1 with per-16 E4M3 scales.
@@ -1853,4 +1916,67 @@ pub fn synth_nvfp4(w: &[f32], rows: usize, cols: usize) -> Nvfp4 {
 }
 /// The tiny LTX models against the CPU reference (filled as the model
 /// modules land).
-fn models<B: Backend>(_p: &mut Pair<'_, B>) {}
+fn models<B: Backend>(p: &mut Pair<'_, B>) {
+    dit_model(p);
+}
+
+/// The tiny DiT (synthetic weights) on mixed per-token timesteps, keyframes
+/// and both cross-timestep modes, against the CPU.
+fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::dit::{DitInputs, LoadOptions, LtxDit, LtxDitConfig};
+    use ltx_core::weights::Synthetic;
+    let cfg = LtxDitConfig::tiny();
+    let (f, h, w, na, lt) = (3, 4, 5, 7, 8);
+    let nv = f * h * w;
+    let mut rng = Rng::new(0xd17);
+    let video = rng.normal(nv * cfg.in_channels);
+    let audio = rng.normal(na * cfg.audio_in_channels);
+    let cv = rng.normal(lt * cfg.cross_attention_dim);
+    let ca = rng.normal(lt * cfg.audio_cross_attention_dim);
+    let tv: Vec<f32> = (0..nv).map(|r| if r < h * w { 0.0 } else { 812.5 }).collect();
+    let ta = [790.0f32];
+    let kf: Vec<bool> = (0..nv).map(|r| r < h * w).collect();
+    let src = Synthetic { seed: 7 };
+    fn run<B: Backend>(
+        be: &B,
+        cfg: &LtxDitConfig,
+        src: &Synthetic,
+        data: [&[f32]; 4],
+        tv: &[f32],
+        ta: &[f32],
+        kf: &[bool],
+        geo: (usize, usize, usize, usize, usize),
+        cross: bool,
+    ) -> Vec<f32> {
+        let (f, h, w, na, lt) = geo;
+        let dit = LtxDit::load(be, cfg.clone(), src, &LoadOptions::default()).expect("tiny DiT loads");
+        let pos = dit.positions(be, &cfg.video_coords(f, h, w, 24.0), &cfg.audio_coords(na));
+        let [v, a, c1, c2] = data.map(|d| be.upload(d));
+        let inp = DitInputs {
+            video: &v,
+            audio: &a,
+            ctx_video: &c1,
+            ctx_audio: &c2,
+            text_rows: lt,
+            audio_text_rows: lt,
+            video_timestep: tv,
+            audio_timestep: ta,
+            sigma: 812.5,
+            audio_sigma: ta[0],
+            use_cross_timestep: cross,
+            isolate_modalities: false,
+            keyframes: Some(kf),
+            pos: &pos,
+        };
+        let (vo, ao) = dit.forward(be, &inp);
+        let mut out = be.download(&vo);
+        out.extend(be.download(&ao));
+        out
+    }
+    for cross in [true, false] {
+        let data = [&video[..], &audio[..], &cv[..], &ca[..]];
+        let got = run(p.be, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross);
+        let want = run(&Cpu, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross);
+        p.record(format!("ltx dit tiny (cross timestep {cross})"), got, want);
+    }
+}
