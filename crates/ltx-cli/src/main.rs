@@ -9,6 +9,9 @@ use ltx_core::{
 };
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)]
+mod media;
+
 #[derive(Parser)]
 #[command(name = "ltx", about = "LTX-2.5 video + audio generation on CPU, WebGPU or CUDA")]
 struct Cli {
