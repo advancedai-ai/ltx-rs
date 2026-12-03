@@ -1,0 +1,8 @@
+/target
+*.y4m
+*.wav
+/web/site
+/.wrangler
+/.task
+/.nvrtc
+__pycache__/

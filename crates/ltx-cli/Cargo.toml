@@ -1,0 +1,28 @@
+[package]
+name = "ltx-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive"] }
+ltx-core = { version = "0.1.0", path = "../ltx-core" }
+ltx-cpu = { version = "0.1.0", path = "../ltx-cpu" }
+ltx-cuda = { version = "0.1.0", path = "../ltx-cuda", optional = true, default-features = false }
+ltx-model = { version = "0.1.0", path = "../ltx-model" }
+ltx-text = { version = "0.1.0", path = "../ltx-text" }
+ltx-wgpu = { version = "0.1.0", path = "../ltx-wgpu", optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1.0.154"
+
+[features]
+default = ["wgpu"]
+wgpu = ["dep:ltx-wgpu"]
+# `cuda` binds cudarc to CUDA 12.8, `cuda-13` to CUDA 13; the libraries are
+# loaded at run time either way (as in h3-rs).
+cuda = ["dep:ltx-cuda", "ltx-cuda/cuda-12"]
+cuda-13 = ["dep:ltx-cuda", "ltx-cuda/cuda-13"]
+
+[[bin]]
+name = "ltx"
+path = "src/main.rs"

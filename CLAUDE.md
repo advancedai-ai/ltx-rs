@@ -1,0 +1,101 @@
+# CLAUDE.md: ltx-rs
+
+State and invariants only; the reasoning is in `docs/design.md`.
+
+- What this is: LTX-2.5 (`Lightricks/LTX-2.5-Diffusers`, the 22B distilled
+  audio-video DiT that strobe's `ltx25` lane runs through diffusers) in Rust,
+  in the layout of h3-rs and fastwan-rs. The backend crates (`ltx-core`
+  backend / quant / rng / vsa / export / lora / weights loader, `ltx-cpu`,
+  `ltx-wgpu`, `ltx-cuda`) are a fork of h3-rs's at dbf374b with `h3` → `ltx`
+  and `H3_*` → `LTX_*`; an op fix found here belongs upstream too.
+- One op vocabulary (`ltx_core::Backend`), three implementations. A new op
+  means: CPU reference, WGSL kernel, CUDA kernel, and a case in
+  `ltx-model/src/check.rs`, all in the same change.
+- The CPU backend is ground truth. GPU code is trusted only after
+  `ltx check --backend <b>` passes on that hardware: 192 / 192 on an RTX PRO
+  6000 Server Edition (sm_120, 595.112.07) for CUDA at 3e-2 and WebGPU at
+  1e-2, and on lavapipe; the CUDA kernels NVRTC-compile for sm_80 / 89 / 100
+  / 120. The deepest tiny models (vocoder + BWE, VAE decode) take 2× the op
+  tolerance (`Pair::record_deep`: bf16 rounding over 20+ layers, 3.3–3.8e-2).
+- Real weights (`docs/runs/2026-12-03-runpod-pro6000-first-real`): the DiT
+  on real step-0 inputs matches diffusers' at cosine 0.99989 (bf16), the
+  CPU VAE matches diffusers' f32 decode of real latents at 1.5e-5, and the
+  distilled T2AV, the chain, two-stage, I2V and the guided full transformer
+  all make clean clips. `channel_affine` reads its scale / shift as
+  activations: never hand it `upload_table` buffers (that was the CUDA-only
+  grid bug). `LTX_DUMP=<file>` + `scripts/reference/real_check.py` and
+  `ltx vae-check | vae-compare` are the tools that localised it.
+- Components (`ltx-model` unless noted), each at ≤ 5e-6 of diffusers 0.43.0
+  on the CPU: `dit` (+ `dit_rope`), `connectors`, `vae` (encode + decode),
+  `audio_vae` (decoder only; the encoder is unported, only audio
+  conditioning needs it), `vocoder` (+ BWE to 48 kHz), `ltx-text` (Gemma 4
+  + tokenizer: no BOS, left padding never computed — the connectors
+  replace pad rows with registers and hand the DiT an all-ones mask over
+  1024 rows). `pipeline` is `LTX2ConditionPipeline`, matched end to end
+  with guidance off (`tests/parity_pipeline.rs`: index-0 condition, and
+  appended keyframes at strengths < 1) and on (`parity_pipeline_guided.rs`:
+  CFG against a negative context, STG, modality isolation, rescale, audio
+  scales, the full model's shifted ladder). Guidance lives in x0 space
+  (deltas `(s−1)(pos−neg)`, `stg·(pos−perturbed)`, `(m−1)(pos−isolated)`,
+  then `rescale_noise_cfg`, then the conditioning blend); `Request.guidance`
+  `None` or neutral scales keep the one-forward loop bit-identical. STG is
+  the all-rows-perturbed case only (value passthrough, `DitInputs::
+  stg_blocks`; the per-batch `perturbation_mask` lerp is unused by every
+  pipeline, so unported). `latent_upsampler` (the ×2 spatial
+  `LTX2LatentUpsamplerModel`) and `Pipeline::generate_two_stage` (the
+  card's two-stage recipe as strobe's `two_stage` arm composes
+  `LTX2Pipeline` + `LTX2LatentUpsamplePipeline`: half canvas, upsample of
+  the denormalised latents, video and carried audio re-noised to the
+  STAGE_2 tail's first sigma; unconditioned only) are matched too
+  (`tests/parity_upsampler.rs`, `tests/parity_two_stage.rs`); CLI `ltx
+  generate --two-stage`. Not ported: the rational resampler / temporal
+  upsampler, AdaIN / tone map (off by default), DFR, the prompt enhancer,
+  the duration head, the CRF re-compression of single-image conditions.
+- New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
+  `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
+  `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`
+  (latent upsampler), and attention for head dims 128–512
+  (`fw_attn_wide`, Gemma). Fresh audio noise is NOT
+  scaled by σ₀ (diffusers' `prepare_audio_latents`); video noise is.
+- The full / SFT transformer (`transformer_full/`, `--transformer-dir`,
+  `--recipe full`, auto from the directory name): `Schedule::full(steps,
+  tokens)` = the model card's scheduler (released config +
+  `use_dynamic_shifting=True, shift_terminal=0.1`; μ from the packed video
+  tokens, keyframes included), bit-exact with diffusers
+  (`fixtures_schedule.py`); guidance at the pipeline defaults (CFG 3 / 7,
+  STG 1 / 1 at block 28, modality 3 / 3, rescale 0.7 / 0.7, video / audio),
+  30 steps, `DEFAULT_NEGATIVE_PROMPT`: up to 4 DiT forwards per step.
+- CLI: `ltx check | plan | generate | chain`; `--synthetic` runs the tiny
+  configs on synthetic weights through the whole path
+  (`crates/ltx-cli/tests/synthetic.rs`). `chain` needs clips of at least
+  two overlaps when audio is on (the stitcher's sync contract).
+- The reference is diffusers 0.43.0's `pipelines/ltx2` +
+  `models/transformers/transformer_ltx2.py` + `autoencoder_kl_ltx2*.py`, and
+  transformers' Gemma 4 for the text encoder. Every model module is held to
+  a PyTorch fixture: `scripts/reference/fixtures_<component>.py` writes tiny
+  random-weight models and their outputs to
+  `crates/ltx-model/tests/fixtures/`, and `cargo test -p ltx-model --test
+  parity_<component>` matches them on the CPU backend. Regenerate only when
+  a reference library changes, and record the versions.
+- The released recipe (strobe `scripts/batch/ltx25_eval.py`, the model
+  card): distilled single stage, `DISTILLED_SIGMA_VALUES` (8 sigmas, no
+  shift), guidance off (CFG / STG / modality scales 1 / 0 / 1), 121 frames
+  (8k + 1) at 24 fps, 832×480. Velocity convention: `x0 = x − σ·v`, Euler
+  `x ← x + (σ' − σ)·v` (the opposite sign of h3-rs's `FlowStep`).
+- The DiT's timestep is per token: conditioning tokens (strobe's chained
+  clips condition on the previous clip's last 9 frames at latent index 0)
+  carry σ = 0. AdaLN modulation therefore goes through `ModTable` with a
+  per-row index, never one vector per step.
+- Weight keys are the Diffusers names. A missing key is an error, never a
+  default. Check linear presence with `has_linear`, never
+  `contains("….weight")`.
+- No speed claim without a measurement on named hardware (card, driver,
+  power limit) recorded under `docs/runs/`.
+- Weights live in R2 (`fv-weights`) / the EU volume per fastvideo-rs's
+  rules (add-only, sha256-verified); large downloads need the owner's
+  approval.
+- Tests: `cargo test --workspace` (WebGPU on lavapipe:
+  `mesa-vulkan-drivers`, `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`,
+  `LTX_ALLOW_SOFTWARE=1`); the CUDA compile test needs libnvrtc on
+  `LD_LIBRARY_PATH` (`pip install nvidia-cuda-nvrtc-cu12`). Parity fixtures
+  are regenerated with torch (CPU) + diffusers 0.43.0 + transformers.

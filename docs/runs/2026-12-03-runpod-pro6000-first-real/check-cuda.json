@@ -1,0 +1,968 @@
+{
+  "backend": "cuda NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120)",
+  "cases": [
+    {
+      "name": "box_rows gather head-major, 2x2 boxes 2x3x5 of 4x9x11, width 5",
+      "ok": true,
+      "rel_err": 0.0023548223543912172
+    },
+    {
+      "name": "box_rows scatter head-major, 2x2 boxes 2x3x5 of 4x9x11, width 5",
+      "ok": true,
+      "rel_err": 0.0020253292750567198
+    },
+    {
+      "name": "box_rows scatter token-major, 2x2 boxes 2x3x5 of 4x9x11, width 5",
+      "ok": true,
+      "rel_err": 0.0020355903543531895
+    },
+    {
+      "name": "box_rows gather repeated box, 2x2 boxes 2x3x5 of 4x9x11, width 5",
+      "ok": true,
+      "rel_err": 0.0024764069821685553
+    },
+    {
+      "name": "box_rows gather head-major, 2x2 boxes 2x3x5 of 4x9x11, width 16",
+      "ok": true,
+      "rel_err": 0.0020439119543880224
+    },
+    {
+      "name": "box_rows scatter head-major, 2x2 boxes 2x3x5 of 4x9x11, width 16",
+      "ok": true,
+      "rel_err": 0.0021327584981918335
+    },
+    {
+      "name": "box_rows scatter token-major, 2x2 boxes 2x3x5 of 4x9x11, width 16",
+      "ok": true,
+      "rel_err": 0.002049417933449149
+    },
+    {
+      "name": "box_rows gather repeated box, 2x2 boxes 2x3x5 of 4x9x11, width 16",
+      "ok": true,
+      "rel_err": 0.0020303972996771336
+    },
+    {
+      "name": "pixel_norm c 5 inner 300 Silu",
+      "ok": true,
+      "rel_err": 0.003586359089240432
+    },
+    {
+      "name": "pixel_norm c 64 inner 37 None",
+      "ok": true,
+      "rel_err": 0.003760592546314001
+    },
+    {
+      "name": "pixel_norm c 3 inner 1 Silu",
+      "ok": true,
+      "rel_err": 0.002208785619586706
+    },
+    {
+      "name": "stft_magnitude 2 groups x 17 freqs x 261",
+      "ok": true,
+      "rel_err": 0.003515771357342601
+    },
+    {
+      "name": "log_clamp 613",
+      "ok": true,
+      "rel_err": 0.0011226640781387687
+    },
+    {
+      "name": "channel_norm rms silu, pad 1/1, [37, 3, 35]",
+      "ok": true,
+      "rel_err": 0.003703890834003687
+    },
+    {
+      "name": "channel_norm rms none, causal pad 2/0, [37, 3, 35]",
+      "ok": true,
+      "rel_err": 0.003732425859197974
+    },
+    {
+      "name": "channel_norm layer norm affine, no pad, [37, 3, 35]",
+      "ok": true,
+      "rel_err": 0.0048753973096609116
+    },
+    {
+      "name": "space_to_depth3d st2 front 1, group 4 + add, [5, 3, 6, 10]",
+      "ok": true,
+      "rel_err": 0.0033299780916422606
+    },
+    {
+      "name": "space_to_depth3d pad 2/1, [5, 3, 6, 10]",
+      "ok": true,
+      "rel_err": 0.0025021443143486977
+    },
+    {
+      "name": "space_to_depth3d patch 1x2x5, [5, 3, 6, 10]",
+      "ok": true,
+      "rel_err": 0.0025021443143486977
+    },
+    {
+      "name": "space_to_depth3d temporal, front 1, group 2, [5, 3, 6, 10]",
+      "ok": true,
+      "rel_err": 0.003465193323791027
+    },
+    {
+      "name": "depth_to_space3d st2 drop 1, [3, 3, 5, 7]",
+      "ok": true,
+      "rel_err": 0.00230273581109941
+    },
+    {
+      "name": "depth_to_space3d spatial, [3, 3, 5, 7]",
+      "ok": true,
+      "rel_err": 0.0022075301967561245
+    },
+    {
+      "name": "depth_to_space3d patch 1x4x4, [3, 3, 5, 7]",
+      "ok": true,
+      "rel_err": 0.00214089872315526
+    },
+    {
+      "name": "linear 1x8x4 None",
+      "ok": true,
+      "rel_err": 0.0016738439444452524
+    },
+    {
+      "name": "linear 37x70x33 GeluTanh",
+      "ok": true,
+      "rel_err": 0.00429927371442318
+    },
+    {
+      "name": "linear int8/70 37x70x33",
+      "ok": true,
+      "rel_err": 0.004712093621492386
+    },
+    {
+      "name": "linear int4/70 37x70x33",
+      "ok": true,
+      "rel_err": 0.003945128992199898
+    },
+    {
+      "name": "linear 130x96x200 GeluErf",
+      "ok": true,
+      "rel_err": 0.004182333592325449
+    },
+    {
+      "name": "linear int8/96 130x96x200",
+      "ok": true,
+      "rel_err": 0.0041001639328897
+    },
+    {
+      "name": "linear int4/96 130x96x200",
+      "ok": true,
+      "rel_err": 0.004206291399896145
+    },
+    {
+      "name": "linear nvfp4 130x96x200",
+      "ok": true,
+      "rel_err": 0.003480752231553197
+    },
+    {
+      "name": "linear nvfp4 first-high 130x96x200",
+      "ok": true,
+      "rel_err": 0.003480752231553197
+    },
+    {
+      "name": "linear nvfp4 w4a4 130x96x200 GeluErf",
+      "ok": true,
+      "rel_err": 0.004479500465095043
+    },
+    {
+      "name": "linear mxfp8 130x96x200 GeluErf",
+      "ok": true,
+      "rel_err": 0.003848389955237508
+    },
+    {
+      "name": "linear mxfp8 no-bias 130x96x200",
+      "ok": true,
+      "rel_err": 0.002790420316159725
+    },
+    {
+      "name": "linear 65x256x64 Silu",
+      "ok": true,
+      "rel_err": 0.004372854251414537
+    },
+    {
+      "name": "linear int8/128 65x256x64",
+      "ok": true,
+      "rel_err": 0.005415218882262707
+    },
+    {
+      "name": "linear int4/64 65x256x64",
+      "ok": true,
+      "rel_err": 0.004259901121258736
+    },
+    {
+      "name": "linear nvfp4 65x256x64",
+      "ok": true,
+      "rel_err": 0.004061254672706127
+    },
+    {
+      "name": "linear nvfp4 first-high 65x256x64",
+      "ok": true,
+      "rel_err": 0.004061254672706127
+    },
+    {
+      "name": "linear nvfp4 w4a4 65x256x64 Silu",
+      "ok": true,
+      "rel_err": 0.004293555393815041
+    },
+    {
+      "name": "linear mxfp8 65x256x64 Silu",
+      "ok": true,
+      "rel_err": 0.004172144923359156
+    },
+    {
+      "name": "linear mxfp8 no-bias 65x256x64",
+      "ok": true,
+      "rel_err": 0.002212963532656431
+    },
+    {
+      "name": "linear 300x96x260 None",
+      "ok": true,
+      "rel_err": 0.003639973234385252
+    },
+    {
+      "name": "linear int8/96 300x96x260",
+      "ok": true,
+      "rel_err": 0.003499307669699192
+    },
+    {
+      "name": "linear int4/96 300x96x260",
+      "ok": true,
+      "rel_err": 0.003314228029921651
+    },
+    {
+      "name": "linear nvfp4 300x96x260",
+      "ok": true,
+      "rel_err": 0.0032289698719978333
+    },
+    {
+      "name": "linear nvfp4 first-high 300x96x260",
+      "ok": true,
+      "rel_err": 0.0032289698719978333
+    },
+    {
+      "name": "linear nvfp4 w4a4 300x96x260 None",
+      "ok": true,
+      "rel_err": 0.003309371182695031
+    },
+    {
+      "name": "linear mxfp8 300x96x260 None",
+      "ok": true,
+      "rel_err": 0.002897251397371292
+    },
+    {
+      "name": "linear mxfp8 no-bias 300x96x260",
+      "ok": true,
+      "rel_err": 0.0027550500817596912
+    },
+    {
+      "name": "linear 129x1536x130 None",
+      "ok": true,
+      "rel_err": 0.004744467791169882
+    },
+    {
+      "name": "linear int8/128 129x1536x130",
+      "ok": true,
+      "rel_err": 0.0041331094689667225
+    },
+    {
+      "name": "linear int4/64 129x1536x130",
+      "ok": true,
+      "rel_err": 0.0048263524658977985
+    },
+    {
+      "name": "linear nvfp4 129x1536x130",
+      "ok": true,
+      "rel_err": 0.003827286884188652
+    },
+    {
+      "name": "linear nvfp4 first-high 129x1536x130",
+      "ok": true,
+      "rel_err": 0.003827286884188652
+    },
+    {
+      "name": "linear nvfp4 w4a4 129x1536x130 None",
+      "ok": true,
+      "rel_err": 0.004115837626159191
+    },
+    {
+      "name": "linear mxfp8 129x1536x130 None",
+      "ok": true,
+      "rel_err": 0.004265422932803631
+    },
+    {
+      "name": "linear mxfp8 no-bias 129x1536x130",
+      "ok": true,
+      "rel_err": 0.003088452620431781
+    },
+    {
+      "name": "linear 1100x1536x200 GeluTanh",
+      "ok": true,
+      "rel_err": 0.0037294847425073385
+    },
+    {
+      "name": "linear int8/128 1100x1536x200",
+      "ok": true,
+      "rel_err": 0.0034567394759505987
+    },
+    {
+      "name": "linear int4/64 1100x1536x200",
+      "ok": true,
+      "rel_err": 0.0030134604312479496
+    },
+    {
+      "name": "linear nvfp4 1100x1536x200",
+      "ok": true,
+      "rel_err": 0.003347647376358509
+    },
+    {
+      "name": "linear nvfp4 first-high 1100x1536x200",
+      "ok": true,
+      "rel_err": 0.003347647376358509
+    },
+    {
+      "name": "linear nvfp4 w4a4 1100x1536x200 GeluTanh",
+      "ok": true,
+      "rel_err": 0.003508805064484477
+    },
+    {
+      "name": "linear mxfp8 1100x1536x200 GeluTanh",
+      "ok": true,
+      "rel_err": 0.0029296388383954763
+    },
+    {
+      "name": "linear mxfp8 no-bias 1100x1536x200",
+      "ok": true,
+      "rel_err": 0.00294792209751904
+    },
+    {
+      "name": "linear mxfp8 130x64x512 GeluTanh (split-able)",
+      "ok": true,
+      "rel_err": 0.0035868780687451363
+    },
+    {
+      "name": "linear mxfp8 no-bias 130x64x512 (split-able)",
+      "ok": true,
+      "rel_err": 0.004386369604617357
+    },
+    {
+      "name": "linear mxfp8 1024x64x16384 first call (split-decided)",
+      "ok": true,
+      "rel_err": 0.00320294382981956
+    },
+    {
+      "name": "linear mxfp8 1024x64x16384 second call == first",
+      "ok": true,
+      "rel_err": 0.0
+    },
+    {
+      "name": "linear_add 37x24x40",
+      "ok": true,
+      "rel_err": 0.0032285305205732584
+    },
+    {
+      "name": "swiglu 19x48",
+      "ok": true,
+      "rel_err": 0.005028895568102598
+    },
+    {
+      "name": "rms_norm plain",
+      "ok": true,
+      "rel_err": 0.00506543880328536
+    },
+    {
+      "name": "rms_norm mod",
+      "ok": true,
+      "rel_err": 0.003871507477015257
+    },
+    {
+      "name": "residual_rms_norm table-gate",
+      "ok": true,
+      "rel_err": 0.004414829425513744
+    },
+    {
+      "name": "residual_rms_norm vector-gate",
+      "ok": true,
+      "rel_err": 0.0038687896449118853
+    },
+    {
+      "name": "residual_rms_norm plain",
+      "ok": true,
+      "rel_err": 0.0037486767396330833
+    },
+    {
+      "name": "gate_residual table",
+      "ok": true,
+      "rel_err": 0.00425697211176157
+    },
+    {
+      "name": "gate_residual vector",
+      "ok": true,
+      "rel_err": 0.004118140786886215
+    },
+    {
+      "name": "layer_norm",
+      "ok": true,
+      "rel_err": 0.007642013020813465
+    },
+    {
+      "name": "layer_norm no-affine",
+      "ok": true,
+      "rel_err": 0.0041249413043260574
+    },
+    {
+      "name": "head_split norm+rope",
+      "ok": true,
+      "rel_err": 0.004669642075896263
+    },
+    {
+      "name": "head_split no-affine norm full rope",
+      "ok": true,
+      "rel_err": 0.0031987675465643406
+    },
+    {
+      "name": "head_split plain",
+      "ok": true,
+      "rel_err": 0.00228452798910439
+    },
+    {
+      "name": "attention h3 kv3 37x37 d16 causal=false",
+      "ok": true,
+      "rel_err": 0.0043857828713953495
+    },
+    {
+      "name": "attention qk8 h3 kv3 37x37 d16 causal=false",
+      "ok": true,
+      "rel_err": 0.010474099777638912
+    },
+    {
+      "name": "attention qk8+pv8 h3 kv3 37x37 d16 causal=false",
+      "ok": true,
+      "rel_err": 0.002915402175858617
+    },
+    {
+      "name": "attention h4 kv2 70x70 d32 causal=true",
+      "ok": true,
+      "rel_err": 0.002544164890423417
+    },
+    {
+      "name": "attention qk8 h4 kv2 70x70 d32 causal=true",
+      "ok": true,
+      "rel_err": 0.007020184770226479
+    },
+    {
+      "name": "attention qk8+pv8 h4 kv2 70x102 d32 causal=true",
+      "ok": true,
+      "rel_err": 0.0032522401306778193
+    },
+    {
+      "name": "attention h2 kv2 130x65 d64 causal=false",
+      "ok": true,
+      "rel_err": 0.0031024618074297905
+    },
+    {
+      "name": "attention qk8 h2 kv2 130x65 d64 causal=false",
+      "ok": true,
+      "rel_err": 0.009342461824417114
+    },
+    {
+      "name": "attention qk8+pv8 h2 kv2 130x65 d64 causal=false",
+      "ok": true,
+      "rel_err": 0.003202668856829405
+    },
+    {
+      "name": "attention h2 kv1 33x33 d128 causal=true",
+      "ok": true,
+      "rel_err": 0.002673402428627014
+    },
+    {
+      "name": "attention qk8 h2 kv1 33x33 d128 causal=true",
+      "ok": true,
+      "rel_err": 0.007629069034010172
+    },
+    {
+      "name": "attention qk8+pv8 h2 kv1 33x65 d128 causal=true",
+      "ok": true,
+      "rel_err": 0.001843052334152162
+    },
+    {
+      "name": "vsa tile64 d32 gate",
+      "ok": true,
+      "rel_err": 0.004150081891566515
+    },
+    {
+      "name": "vsa tile64 d32 no-gate",
+      "ok": true,
+      "rel_err": 0.003933775704354048
+    },
+    {
+      "name": "vsa tile64 d32 qk8 gate",
+      "ok": true,
+      "rel_err": 0.01709439791738987
+    },
+    {
+      "name": "vsa tile64 d32 qk8 no-gate",
+      "ok": true,
+      "rel_err": 0.01646026037633419
+    },
+    {
+      "name": "vsa tile64 d32 qk8+pv8 gate",
+      "ok": true,
+      "rel_err": 0.002165005775168538
+    },
+    {
+      "name": "vsa tile64 d32 qk8+pv8 no-gate",
+      "ok": true,
+      "rel_err": 0.0031936292070895433
+    },
+    {
+      "name": "vsa tile64 d32 dense-plan gate",
+      "ok": true,
+      "rel_err": 0.004684959538280964
+    },
+    {
+      "name": "vsa tile64 d32 dense-plan no-gate",
+      "ok": true,
+      "rel_err": 0.004751990083605051
+    },
+    {
+      "name": "vsa tile64 d32 dense-plan qk8 gate",
+      "ok": true,
+      "rel_err": 0.010487684980034828
+    },
+    {
+      "name": "vsa tile64 d32 dense-plan qk8+pv8 gate",
+      "ok": true,
+      "rel_err": 0.0021493774838745594
+    },
+    {
+      "name": "vsa tile64 d32 dense-plan qk8+pv8 no-gate",
+      "ok": true,
+      "rel_err": 0.0032651969231665134
+    },
+    {
+      "name": "vsa tile128 d64 gate",
+      "ok": true,
+      "rel_err": 0.005216158926486969
+    },
+    {
+      "name": "vsa tile128 d64 no-gate",
+      "ok": true,
+      "rel_err": 0.0042678555473685265
+    },
+    {
+      "name": "vsa tile128 d64 qk8 gate",
+      "ok": true,
+      "rel_err": 0.004772623535245657
+    },
+    {
+      "name": "vsa tile128 d64 qk8 no-gate",
+      "ok": true,
+      "rel_err": 0.011724039912223816
+    },
+    {
+      "name": "vsa tile128 d64 qk8+pv8 gate",
+      "ok": true,
+      "rel_err": 0.001827707514166832
+    },
+    {
+      "name": "vsa tile128 d64 qk8+pv8 no-gate",
+      "ok": true,
+      "rel_err": 0.002992633730173111
+    },
+    {
+      "name": "vsa tile128 d64 dense-plan gate",
+      "ok": true,
+      "rel_err": 0.00294989044778049
+    },
+    {
+      "name": "vsa tile128 d64 dense-plan no-gate",
+      "ok": true,
+      "rel_err": 0.0046420590952038765
+    },
+    {
+      "name": "vsa tile128 d64 dense-plan qk8 gate",
+      "ok": true,
+      "rel_err": 0.003970510791987181
+    },
+    {
+      "name": "vsa tile128 d64 dense-plan qk8+pv8 gate",
+      "ok": true,
+      "rel_err": 0.0027335472404956818
+    },
+    {
+      "name": "vsa tile128 d64 dense-plan qk8+pv8 no-gate",
+      "ok": true,
+      "rel_err": 0.0032213886734098196
+    },
+    {
+      "name": "vsa tile64 d128 gate",
+      "ok": true,
+      "rel_err": 0.0046634795144200325
+    },
+    {
+      "name": "vsa tile64 d128 no-gate",
+      "ok": true,
+      "rel_err": 0.00589958718046546
+    },
+    {
+      "name": "vsa tile64 d128 qk8 gate",
+      "ok": true,
+      "rel_err": 0.011256036348640919
+    },
+    {
+      "name": "vsa tile64 d128 qk8 no-gate",
+      "ok": true,
+      "rel_err": 0.015273941680788994
+    },
+    {
+      "name": "vsa tile64 d128 qk8+pv8 gate",
+      "ok": true,
+      "rel_err": 0.003485136665403843
+    },
+    {
+      "name": "vsa tile64 d128 qk8+pv8 no-gate",
+      "ok": true,
+      "rel_err": 0.003120700130239129
+    },
+    {
+      "name": "vsa tile64 d128 dense-plan gate",
+      "ok": true,
+      "rel_err": 0.00481929536908865
+    },
+    {
+      "name": "vsa tile64 d128 dense-plan no-gate",
+      "ok": true,
+      "rel_err": 0.004108985885977745
+    },
+    {
+      "name": "vsa tile64 d128 dense-plan qk8 gate",
+      "ok": true,
+      "rel_err": 0.008661679923534393
+    },
+    {
+      "name": "vsa tile64 d128 dense-plan qk8+pv8 gate",
+      "ok": true,
+      "rel_err": 0.003562614321708679
+    },
+    {
+      "name": "vsa tile64 d128 dense-plan qk8+pv8 no-gate",
+      "ok": true,
+      "rel_err": 0.0032948320731520653
+    },
+    {
+      "name": "patchify 1x2x2",
+      "ok": true,
+      "rel_err": 0.002308390336111188
+    },
+    {
+      "name": "patchify 1x1x1",
+      "ok": true,
+      "rel_err": 0.002308390336111188
+    },
+    {
+      "name": "unpatchify",
+      "ok": true,
+      "rel_err": 0.002653604606166482
+    },
+    {
+      "name": "unpatchify 4x16x16",
+      "ok": true,
+      "rel_err": 0.00351123814471066
+    },
+    {
+      "name": "flow euler",
+      "ok": true,
+      "rel_err": 0.00396689074113965
+    },
+    {
+      "name": "flow renoise",
+      "ok": true,
+      "rel_err": 0.004093904513865709
+    },
+    {
+      "name": "flow terminal",
+      "ok": true,
+      "rel_err": 0.003906921949237585
+    },
+    {
+      "name": "axpby",
+      "ok": true,
+      "rel_err": 0.004197301343083382
+    },
+    {
+      "name": "channel_affine",
+      "ok": true,
+      "rel_err": 0.005675945896655321
+    },
+    {
+      "name": "conv2d 2x5+5->7 6x9 up=false k3 ep1",
+      "ok": true,
+      "rel_err": 0.0034550009295344353
+    },
+    {
+      "name": "conv2d 3x6+0->8 5x7 up=true k3 ep0",
+      "ok": true,
+      "rel_err": 0.0042418851517140865
+    },
+    {
+      "name": "conv2d 2x4+0->12 6x6 up=false k1 ep0",
+      "ok": true,
+      "rel_err": 0.004067471716552973
+    },
+    {
+      "name": "conv2d 1x3+0->3 17x33 up=false k3 ep2",
+      "ok": true,
+      "rel_err": 0.002809758996590972
+    },
+    {
+      "name": "conv2d 2x3+0->64 9x13 up=false k3 ep3",
+      "ok": true,
+      "rel_err": 0.003846557345241308
+    },
+    {
+      "name": "conv2d 1x64+0->48 10x12 up=false k3 ep3",
+      "ok": true,
+      "rel_err": 0.0036665319930762053
+    },
+    {
+      "name": "conv3d causal reflect",
+      "ok": true,
+      "rel_err": 0.0037457647267729044
+    },
+    {
+      "name": "conv3d same add",
+      "ok": true,
+      "rel_err": 0.004047823138535023
+    },
+    {
+      "name": "conv3d strided downsampler",
+      "ok": true,
+      "rel_err": 0.0033939192071557045
+    },
+    {
+      "name": "conv3d depthwise temporal",
+      "ok": true,
+      "rel_err": 0.0035816661547869444
+    },
+    {
+      "name": "conv3d 1x1x1",
+      "ok": true,
+      "rel_err": 0.0045404150150716305
+    },
+    {
+      "name": "conv3d causal zero relu",
+      "ok": true,
+      "rel_err": 0.0030397335067391396
+    },
+    {
+      "name": "conv1d dilated",
+      "ok": true,
+      "rel_err": 0.003272048430517316
+    },
+    {
+      "name": "conv1d strided",
+      "ok": true,
+      "rel_err": 0.0029988479800522327
+    },
+    {
+      "name": "conv1d depthwise stride2",
+      "ok": true,
+      "rel_err": 0.003669450059533119
+    },
+    {
+      "name": "conv1d 1x1 add",
+      "ok": true,
+      "rel_err": 0.003861849894747138
+    },
+    {
+      "name": "replicate_pad1d",
+      "ok": true,
+      "rel_err": 0.00248025543987751
+    },
+    {
+      "name": "conv_transpose1d",
+      "ok": true,
+      "rel_err": 0.0028810957446694374
+    },
+    {
+      "name": "conv_transpose1d depthwise",
+      "ok": true,
+      "rel_err": 0.0033208061940968037
+    },
+    {
+      "name": "snake alpha",
+      "ok": true,
+      "rel_err": 0.003509985748678446
+    },
+    {
+      "name": "snake beta",
+      "ok": true,
+      "rel_err": 0.004774856846779585
+    },
+    {
+      "name": "group_norm per-frame silu",
+      "ok": true,
+      "rel_err": 0.0054853553883731365
+    },
+    {
+      "name": "group_norm volume",
+      "ok": true,
+      "rel_err": 0.004578243475407362
+    },
+    {
+      "name": "trilinear up",
+      "ok": true,
+      "rel_err": 0.0032871882431209087
+    },
+    {
+      "name": "trilinear same-t",
+      "ok": true,
+      "rel_err": 0.0032702614553272724
+    },
+    {
+      "name": "pixel_shuffle",
+      "ok": true,
+      "rel_err": 0.0024210826959460974
+    },
+    {
+      "name": "tanh_clamp",
+      "ok": true,
+      "rel_err": 0.0035056734923273325
+    },
+    {
+      "name": "clamp",
+      "ok": true,
+      "rel_err": 0.0019272547215223312
+    },
+    {
+      "name": "head_split_rope_heads 23x3x32 rot 32",
+      "ok": true,
+      "rel_err": 0.0031730104237794876
+    },
+    {
+      "name": "head_split_rope_heads 37x3x32 rot 24",
+      "ok": true,
+      "rel_err": 0.003019888186827302
+    },
+    {
+      "name": "head_split_rope_heads 5x2x64 rot 64",
+      "ok": true,
+      "rel_err": 0.0024849455803632736
+    },
+    {
+      "name": "head_split_rope_heads 130x4x128 rot 128",
+      "ok": true,
+      "rel_err": 0.005380092188715935
+    },
+    {
+      "name": "head_gate 1x1x8",
+      "ok": true,
+      "rel_err": 0.006390125956386328
+    },
+    {
+      "name": "head_gate 37x3x32",
+      "ok": true,
+      "rel_err": 0.0049176462925970554
+    },
+    {
+      "name": "head_gate 300x32x64",
+      "ok": true,
+      "rel_err": 0.004034697078168392
+    },
+    {
+      "name": "attention (wide) h4 kv2 70x70 d256 causal=true",
+      "ok": true,
+      "rel_err": 0.003933971282094717
+    },
+    {
+      "name": "attention (wide) h3 kv1 130x130 d512 causal=true",
+      "ok": true,
+      "rel_err": 0.0027686399407684803
+    },
+    {
+      "name": "attention (wide) h2 kv2 37x200 d256 causal=false",
+      "ok": true,
+      "rel_err": 0.0049911621026694775
+    },
+    {
+      "name": "attention (wide) h4 kv1 20x140 d512 causal=true",
+      "ok": true,
+      "rel_err": 0.004779870621860027
+    },
+    {
+      "name": "attention (wide) h2 kv1 5x5 d132 causal=false",
+      "ok": true,
+      "rel_err": 0.0043312436901032925
+    },
+    {
+      "name": "add_act 1000 Silu",
+      "ok": true,
+      "rel_err": 0.0034592212177813053
+    },
+    {
+      "name": "add_act 257 None",
+      "ok": true,
+      "rel_err": 0.0037723234854638577
+    },
+    {
+      "name": "add_act 3 GeluErf",
+      "ok": true,
+      "rel_err": 0.0016666647279635072
+    },
+    {
+      "name": "tiny audio VAE decode, 6 latent frames",
+      "ok": true,
+      "rel_err": 0.024147674441337585
+    },
+    {
+      "name": "tiny vocoder + BWE, 21 mel frames",
+      "ok": true,
+      "rel_err": 0.03299529850482941
+    },
+    {
+      "name": "ltx dit tiny (cross timestep true)",
+      "ok": true,
+      "rel_err": 0.006753949914127588
+    },
+    {
+      "name": "ltx dit tiny (cross timestep false)",
+      "ok": true,
+      "rel_err": 0.006640002131462097
+    },
+    {
+      "name": "ltx dit tiny (STG block 1)",
+      "ok": true,
+      "rel_err": 0.006132001057267189
+    },
+    {
+      "name": "text connectors tiny (video)",
+      "ok": true,
+      "rel_err": 0.007437523454427719
+    },
+    {
+      "name": "text connectors tiny (audio)",
+      "ok": true,
+      "rel_err": 0.007630489766597748
+    },
+    {
+      "name": "vae tiny denormalize + decode [16, 2, 2, 2] → [3, 9, 64, 64]",
+      "ok": true,
+      "rel_err": 0.037622250616550446
+    },
+    {
+      "name": "vae tiny encode + normalize [3, 9, 64, 64] → [16, 2, 2, 2]",
+      "ok": true,
+      "rel_err": 0.003637028392404318
+    },
+    {
+      "name": "latent upsampler tiny [16, 2, 3, 5] -> x2",
+      "ok": true,
+      "rel_err": 0.00873037613928318
+    }
+  ],
+  "passed": 192,
+  "tolerance": 0.029999999329447746,
+  "total": 192
+}

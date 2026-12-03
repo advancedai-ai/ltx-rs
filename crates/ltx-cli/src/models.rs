@@ -1,0 +1,192 @@
+//! Loading the whole LTX-2.5 stack: from a `Lightricks/LTX-2.5-Diffusers`
+//! download, or the tiny configs on synthetic weights (`--synthetic`: the
+//! same code path end to end, no download, random output).
+
+use anyhow::{Context, Result, bail};
+use ltx_core::{
+    Backend,
+    quant::WeightQuant,
+    weights::{SafetensorsDir, Synthetic},
+};
+use ltx_model::{
+    audio_vae::{AudioVae, AudioVaeConfig},
+    connectors::{Connectors, ConnectorsConfig, TextContext},
+    dit::{LoadOptions, LtxDit, LtxDitConfig},
+    latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig},
+    pipeline::Pipeline,
+    vae::{VaeConfig, VideoVae},
+    vocoder::{Vocoder, VocoderConfig},
+};
+use ltx_text::{
+    gemma::{Gemma, GemmaConfig},
+    tokenizer::Tokenizer,
+};
+use std::path::{Path, PathBuf};
+
+/// `max_sequence_length` of the pipelines.
+pub const MAX_TEXT: usize = 1024;
+
+pub struct Text<B: Backend> {
+    tokenizer: Option<Tokenizer>,
+    gemma: Gemma<B>,
+    /// The text encoder's shards when its layers are read per prompt.
+    layers: Option<SafetensorsDir>,
+    connectors: Connectors<B>,
+    max_len: usize,
+}
+
+impl<B: Backend> Text<B> {
+    pub fn encode(&self, be: &B, prompt: &str) -> Result<TextContext<B>> {
+        let ids = match &self.tokenizer {
+            Some(t) => t.encode(prompt, self.max_len)?,
+            // Synthetic: bytes as ids in the tiny vocabulary.
+            None => prompt
+                .trim()
+                .bytes()
+                .take(self.max_len)
+                .map(|b| b as u32 % self.gemma.cfg.vocab as u32)
+                .collect(),
+        };
+        let layers = self.layers.as_ref().map(|d| d as &dyn ltx_core::weights::WeightSource);
+        Ok(ltx_text::encode_ids_from(be, &self.gemma, layers, &self.connectors, &ids, self.max_len)?)
+    }
+}
+
+fn dir(root: &Path, sub: &str) -> Result<SafetensorsDir> {
+    let p = root.join(sub);
+    SafetensorsDir::open(&p).with_context(|| format!("open {}", p.display()))
+}
+
+fn json(root: &Path, sub: &str) -> Result<String> {
+    json_in(&root.join(sub))
+}
+
+fn json_in(d: &Path) -> Result<String> {
+    let p = d.join("config.json");
+    std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))
+}
+
+pub struct Loaded<B: Backend> {
+    pub pipeline: Pipeline<B>,
+    pub text: Text<B>,
+    /// `latent_upsampler/` (the two-stage recipe), when asked for.
+    pub upsampler: Option<LatentUpsampler<B>>,
+}
+
+pub struct LoadArgs {
+    pub model_dir: Option<PathBuf>,
+    pub synthetic: bool,
+    pub quant: WeightQuant,
+    pub audio: bool,
+    /// Load the VAE encoder (frame conditions, chains).
+    pub encoder: bool,
+    /// Load the ×2 latent upsampler (`generate --two-stage`).
+    pub upsampler: bool,
+    /// The DiT's directory (`config.json` + weights) instead of
+    /// `<model_dir>/transformer`, e.g. `<model_dir>/transformer_full`.
+    pub transformer_dir: Option<PathBuf>,
+}
+
+pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
+    if a.synthetic {
+        if a.transformer_dir.is_some() {
+            bail!("--transformer-dir loads real weights; --synthetic has none");
+        }
+        let s = Synthetic { seed: 7 };
+        let dit = LtxDit::load(be, LtxDitConfig::tiny(), &s, &LoadOptions { quant: a.quant })?;
+        let vae = VideoVae::load(be, VaeConfig::tiny(), &s, a.encoder, true)?;
+        let (audio_vae, vocoder) = if a.audio {
+            (
+                Some(AudioVae::load(be, AudioVaeConfig::tiny(), &s)?),
+                Some(Vocoder::load(be, VocoderConfig::tiny(), &s)?),
+            )
+        } else {
+            (None, None)
+        };
+        let gemma = Gemma::load(be, &s, GemmaConfig::tiny(), WeightQuant::Native, true)?;
+        let connectors = Connectors::load(be, &s, ConnectorsConfig::tiny())?;
+        let upsampler = match a.upsampler {
+            true => Some(LatentUpsampler::load(be, LatentUpsamplerConfig::tiny(), &s)?),
+            false => None,
+        };
+        return Ok(Loaded {
+            upsampler,
+            pipeline: Pipeline {
+                dit,
+                vae,
+                audio_vae,
+                vocoder,
+            },
+            text: Text {
+                tokenizer: None,
+                gemma,
+                layers: None,
+                connectors,
+                max_len: 16,
+            },
+        });
+    }
+    let Some(root) = a.model_dir.as_deref() else {
+        bail!("--model-dir <Lightricks/LTX-2.5-Diffusers download> or --synthetic");
+    };
+    let t0 = std::time::Instant::now();
+    let tdir = a.transformer_dir.clone().unwrap_or_else(|| root.join("transformer"));
+    let dit = LtxDit::load(
+        be,
+        LtxDitConfig::from_json(&json_in(&tdir)?)?,
+        &SafetensorsDir::open(&tdir).with_context(|| format!("open {}", tdir.display()))?,
+        &LoadOptions { quant: a.quant },
+    )?;
+    eprintln!("transformer ({}) loaded in {:.1}s", tdir.display(), t0.elapsed().as_secs_f64());
+    let vae = VideoVae::load(
+        be,
+        VaeConfig::from_json(&json(root, "vae")?)?,
+        &dir(root, "vae")?,
+        a.encoder,
+        true,
+    )?;
+    let (audio_vae, vocoder) = if a.audio {
+        (
+            Some(AudioVae::load(be, AudioVaeConfig::ltx25(), &dir(root, "audio_vae")?)?),
+            Some(Vocoder::load(be, VocoderConfig::ltx25(), &dir(root, "vocoder")?)?),
+        )
+    } else {
+        (None, None)
+    };
+    let te = dir(root, "text_encoder")?;
+    // Layers are read per prompt unless LTX_TEXT_RESIDENT=1 (23.9 GB in bf16).
+    let resident = std::env::var("LTX_TEXT_RESIDENT").is_ok_and(|v| v == "1");
+    let gemma = Gemma::open(be, &te, GemmaConfig::ltx25(), WeightQuant::Native, resident)?;
+    let connectors = Connectors::load(be, &dir(root, "connectors")?, ConnectorsConfig::ltx25())?;
+    let upsampler = match a.upsampler {
+        true => {
+            let cfg: serde_json::Value = serde_json::from_str(&json(root, "latent_upsampler")?)
+                .context("latent_upsampler/config.json")?;
+            Some(LatentUpsampler::load(
+                be,
+                LatentUpsamplerConfig::from_json(&cfg)?,
+                &dir(root, "latent_upsampler")?,
+            )?)
+        }
+        false => None,
+    };
+    let tok = root.join("tokenizer").join("tokenizer.json");
+    let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
+    eprintln!("all components loaded in {:.1}s", t0.elapsed().as_secs_f64());
+    Ok(Loaded {
+        upsampler,
+        pipeline: Pipeline {
+            dit,
+            vae,
+            audio_vae,
+            vocoder,
+        },
+        text: Text {
+            tokenizer: Some(tokenizer),
+            gemma,
+            layers: (!resident).then_some(te),
+            connectors,
+            max_len: MAX_TEXT,
+        },
+    })
+}
