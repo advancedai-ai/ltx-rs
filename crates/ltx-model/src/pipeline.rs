@@ -201,6 +201,15 @@ pub struct Pipeline<B: Backend> {
     pub vocoder: Option<Vocoder<B>>,
 }
 
+/// Under `LTX_PROFILE=1` (CUDA): the stage's per-kernel table on stderr,
+/// then a reset for the next stage.
+fn profile_stage<B: Backend>(be: &B, stage: &str) {
+    if let Some(r) = be.profile_report() {
+        eprintln!("== profile: {stage}\n{r}");
+    }
+    be.profile_reset();
+}
+
 /// Bilinear resize (`align_corners=False`, no antialias, as
 /// `F.interpolate`) to cover `w × h`, then centre crop, into `[3, F, h, w]`
 /// in `[-1, 1]` (`pixels / 127.5 − 1`).
@@ -294,15 +303,19 @@ pub fn rescale_cfg(g: &mut [f32], pos: &[f32], r: f32) {
 /// Decoded `[3, F, H, W]` in `[-1, 1]` → u8 frames (`(x/2 + 0.5)` clamped,
 /// `·255 + 0.5` truncated, as strobe's `to_uint8_frames`).
 pub fn to_frames(x: &[f32], f: usize, h: usize, w: usize) -> Frames {
-    let mut data = vec![0u8; f * h * w * 3];
-    for c in 0..3 {
-        for t in 0..f {
-            for i in 0..h * w {
-                let v = (x[(c * f + t) * h * w + i] * 0.5 + 0.5).clamp(0.0, 1.0);
-                data[(t * h * w + i) * 3 + c] = (v * 255.0 + 0.5) as u8;
+    use rayon::prelude::*;
+    // Frame-parallel: single-threaded, 145 M values took ~0.25 s of a 832×480×121 decode.
+    let px = h * w;
+    let mut data = vec![0u8; f * px * 3];
+    data.par_chunks_mut(px * 3).enumerate().for_each(|(t, fr)| {
+        for c in 0..3 {
+            let src = &x[(c * f + t) * px..][..px];
+            for (i, v) in src.iter().enumerate() {
+                let v = (v * 0.5 + 0.5).clamp(0.0, 1.0);
+                fr[i * 3 + c] = (v * 255.0 + 0.5) as u8;
             }
         }
-    }
+    });
     Frames::new(f, h, w, data)
 }
 
@@ -329,7 +342,9 @@ impl<B: Backend> Pipeline<B> {
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Output> {
+        be.profile_reset();
         let d = self.denoise(be, ctx, req, timings, on_step)?;
+        profile_stage(be, "denoise");
         self.finish(be, &d, req.audio, timings)
     }
 
@@ -755,6 +770,7 @@ impl<B: Backend> Pipeline<B> {
         let px = self.decode_video(be, d)?;
         let frames = to_frames(&be.download(&px.buf), px.t, px.h, px.w);
         timings.decode_s = td.elapsed().as_secs_f64();
+        profile_stage(be, "video decode");
         let ta = std::time::Instant::now();
         let (audio, sample_rate) = match audio {
             true => match self.decode_audio(be, d) {
@@ -764,6 +780,7 @@ impl<B: Backend> Pipeline<B> {
             false => (None, 0),
         };
         timings.audio_s = ta.elapsed().as_secs_f64();
+        profile_stage(be, "audio decode");
         Ok(Output {
             frames,
             audio,

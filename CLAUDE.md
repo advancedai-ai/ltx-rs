@@ -89,6 +89,16 @@ State and invariants only; the reasoning is in `docs/design.md`.
 - Weight keys are the Diffusers names. A missing key is an error, never a
   default. Check linear presence with `has_linear`, never
   `contains("….weight")`.
+- Speed on the RTX PRO 6000 Server Edition (600 W, 595.112.07;
+  `docs/runs/2026-12-03-runpod-pro6000-perf`), 832×480×121 distilled with
+  audio: bf16 denoise 5.84 s + decode 1.91 s + audio 0.15 s; `--weights
+  mxfp8 --attn8 pv8` denoise 4.22 s (29.9 dB from bf16, clean), a 4-clip
+  chain at steady RTF 1.43. The step is GPU-bound (kernel time = wall).
+  CUDA conv3d / conv1d with cin ≥ 64 run as chunked im2col + cuBLAS
+  (`LTX_CUDA_CONV=mma` for the old kernel), small uploads go through a
+  pinned ring without a stream sync, and the text encoder is resident when
+  the device has room (`LTX_TEXT_RESIDENT=0/1`). Next: QKV fusion (the
+  MXFP8 path quantises each projection's input separately).
 - No speed claim without a measurement on named hardware (card, driver,
   power limit) recorded under `docs/runs/`.
 - Weights live in R2 (`fv-weights`) / the EU volume per fastvideo-rs's

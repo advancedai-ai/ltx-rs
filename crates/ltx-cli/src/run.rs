@@ -38,6 +38,10 @@ pub struct RunArgs {
     /// native | int8 | int4 | mxfp8 for the DiT's block linears.
     #[arg(long, default_value = "native")]
     pub weights: String,
+    /// 8-bit attention on the video self-attention: off | qk8 (INT8 Q·Kᵀ) |
+    /// pv8 (and FP8 P·V). Opt-in; changes the sample.
+    #[arg(long, default_value = "off")]
+    pub attn8: String,
     #[arg(long)]
     pub width: Option<usize>,
     #[arg(long)]
@@ -230,7 +234,9 @@ impl RunArgs {
             "native" => WeightQuant::Native,
             other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,
         };
-        models::load(
+        let attn8: ltx_model::dit::Attn8 =
+            self.attn8.parse().map_err(|e| anyhow::anyhow!("--attn8 {e}"))?;
+        let mut m = models::load(
             be,
             &LoadArgs {
                 model_dir: self.model_dir.clone(),
@@ -241,7 +247,9 @@ impl RunArgs {
                 upsampler,
                 transformer_dir: self.transformer_dir.clone(),
             },
-        )
+        )?;
+        m.pipeline.dit.attn8 = attn8;
+        Ok(m)
     }
 }
 

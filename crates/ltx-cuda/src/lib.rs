@@ -184,6 +184,17 @@ pub struct Cuda {
     /// unlocked edge pages): copied in, then DMA'd with no host wait. Reset
     /// at `prefetch_begin`, once the previous prefetch's copies are done.
     bounce: std::sync::Mutex<Option<(cudarc::driver::PinnedHostSlice<u8>, usize)>>,
+    /// Small compute-stream uploads (modulation tables, latents, indices):
+    /// staged in this pinned ring and copied without waiting. A pageable
+    /// copy followed by a stream sync stalled the host on the GPU once per
+    /// upload, ~300 times per LTX DiT step. On wrap the stream is synced
+    /// once, which retires every earlier copy out of the ring.
+    ring: std::sync::Mutex<Option<(cudarc::driver::PinnedHostSlice<u8>, usize)>>,
+    /// Large dense conv3d through im2col + cuBLAS (off: `LTX_CUDA_CONV=mma`).
+    conv_gemm: bool,
+    /// Elements per im2col chunk (`LTX_CUDA_CONV_CHUNK_MB`, default 512: the
+    /// fastest on an RTX PRO 6000, 1.79 s vs 1.99 s for the mma kernel).
+    conv_chunk_elems: usize,
     pin_warned: std::sync::atomic::AtomicBool,
     pv8_warned: std::sync::atomic::AtomicBool,
     blas: CudaBlas,
@@ -336,6 +347,9 @@ struct Kernels {
     conv3d: CudaFunction,
     conv3d_mma: CudaFunction,
     // ---- ltx vae ----
+    ltx_im2col3d: CudaFunction,
+    ltx_im2col1d: CudaFunction,
+    ltx_conv_epilogue: CudaFunction,
     ltx_channel_norm: CudaFunction,
     ltx_space_to_depth: CudaFunction,
     ltx_depth_to_space: CudaFunction,
@@ -994,6 +1008,9 @@ impl Cuda {
             vsa_qk8: get("fw_vsa_qk8")?,
             dequant_q8: get("fw_dequant_q8")?,
             dequant_q4: get("fw_dequant_q4")?,
+            ltx_im2col3d: get("fw_ltx_im2col3d")?,
+            ltx_im2col1d: get("fw_ltx_im2col1d")?,
+            ltx_conv_epilogue: get("fw_ltx_conv_epilogue")?,
             ltx_channel_norm: get("fw_ltx_channel_norm")?,
             ltx_space_to_depth: get("fw_ltx_space_to_depth")?,
             ltx_depth_to_space: get("fw_ltx_depth_to_space")?,
@@ -1025,6 +1042,15 @@ impl Cuda {
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
         let blas = CudaBlas::new(stream.clone()).map_err(err)?;
+        if env1("LTX_CUDA_NO_REDUCED_REDUCTION") {
+            // SAFETY: the handle is valid; this only sets a math-mode flag.
+            unsafe {
+                blas_sys::cublasSetMathMode(
+                    *blas.handle(),
+                    blas_sys::cublasMath_t::CUBLAS_MATH_DISALLOW_REDUCED_PRECISION_REDUCTION,
+                )
+            };
+        }
         let lt = if env1("LTX_CUDA_NO_LT") {
             None
         } else {
@@ -1043,6 +1069,14 @@ impl Cuda {
             pinned: Arc::new(std::sync::Mutex::new(Vec::new())),
             use_pin: !env1("LTX_CUDA_NO_PIN"),
             bounce: std::sync::Mutex::new(None),
+            ring: std::sync::Mutex::new(None),
+            conv_gemm: std::env::var("LTX_CUDA_CONV").map_or(true, |v| v != "mma"),
+            conv_chunk_elems: std::env::var("LTX_CUDA_CONV_CHUNK_MB")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(512)
+                .max(1)
+                << 19,
             pin_warned: std::sync::atomic::AtomicBool::new(false),
             pv8_warned: std::sync::atomic::AtomicBool::new(false),
             blas,
@@ -1168,6 +1202,36 @@ impl Cuda {
                     };
                     return;
                 }
+            }
+        }
+        const RING: usize = 64 << 20;
+        const RING_MAX: usize = 4 << 20;
+        let compute = Arc::ptr_eq(st, &self.stream);
+        if self.use_pin && compute && !src.is_empty() && src.len() <= RING_MAX {
+            let mut g = self.ring.lock().unwrap();
+            if g.is_none() {
+                // SAFETY: written before it is read.
+                if let Ok(b) = unsafe { self.ctx.alloc_pinned_with_flags::<u8>(RING, 0) } {
+                    *g = Some((b, 0));
+                }
+            }
+            if let Some((buf, used)) = g.as_mut() {
+                if *used + src.len() > RING {
+                    // Every copy out of the ring was queued on this stream.
+                    st.synchronize().expect("sync");
+                    *used = 0;
+                }
+                let off = *used;
+                let slot = &mut buf.as_mut_slice().expect("pinned")[off..off + src.len()];
+                slot.copy_from_slice(src);
+                *used = (off + src.len()).div_ceil(256) * 256;
+                // SAFETY: the slot is not rewritten until the stream has been
+                // synchronised at the next wrap, after this copy completed.
+                unsafe {
+                    cudarc::driver::result::memcpy_htod_async(dst, &*slot, st.cu_stream())
+                        .expect("upload")
+                };
+                return;
             }
         }
         // SAFETY: `src` outlives the copy: the stream is synchronised before returning.
@@ -1460,7 +1524,10 @@ impl Cuda {
             (&k.add_act, "add + activation"),
         ];
         // ---- ltx vae ----
-        let vae: [(&CudaFunction, &'static str); 3] = [
+        let vae: [(&CudaFunction, &'static str); 6] = [
+            (&k.ltx_im2col3d, "conv3d im2col"),
+            (&k.ltx_im2col1d, "conv1d im2col"),
+            (&k.ltx_conv_epilogue, "conv3d bias/epilogue"),
             (&k.ltx_channel_norm, "channel_norm"),
             (&k.ltx_space_to_depth, "space_to_depth3d"),
             (&k.ltx_depth_to_space, "depth_to_space3d"),
@@ -1727,6 +1794,86 @@ impl Cuda {
             ConvEpilogue::AddRelu(r) => (2, Some(r)),
             ConvEpilogue::Add(r) => (3, Some(r)),
             ConvEpilogue::Prelu(slope) => (4, Some(slope)),
+        }
+    }
+
+    /// `out[co, m] = epilogue(Σ_k W[co, k]·col[k, m] + bias[co])` over
+    /// `plane` output positions, `col` filled `mc_max` positions at a time by
+    /// `im2col(col_ptr, m0, mc)`: one cuBLAS GEMM per chunk written straight
+    /// into the `[cout, plane]` output (ldc = plane), then one epilogue pass.
+    #[allow(clippy::too_many_arguments)]
+    fn conv_gemm_core(
+        &self,
+        tag: &str,
+        cin: usize,
+        cout: usize,
+        kk: usize,
+        plane: usize,
+        mc_max: usize,
+        w: &CuWeight,
+        bias: Option<&CuBuf>,
+        epc: i32,
+        res: Option<&CuBuf>,
+        out: &CuBuf,
+        im2col: &dyn Fn(u64, usize, usize),
+    ) {
+        let col = self.alloc(kk * mc_max);
+        let (cp, wp) = (self.ptr(&col), self.ptr(&w.buf));
+        let (alpha, beta) = (1.0f32, 0.0f32);
+        let mut m0 = 0usize;
+        while m0 < plane {
+            let mc = mc_max.min(plane - m0);
+            im2col(cp, m0, mc);
+            // Column-major C (mc × cout, ld plane) = col (mc × kk, ld mc) ·
+            // W (kk × cout, ld kk): C[m, co] lands at out[co·plane + m].
+            let yp = self.ptr_at(out, m0);
+            // SAFETY: extents checked by the callers; alpha/beta outlive the call.
+            self.timed(
+                || format!("{tag} gemm cin={cin} cout={cout} k={kk}"),
+                || unsafe {
+                    cudarc::cublas::result::gemm_ex(
+                        *self.blas.handle(),
+                        blas_sys::cublasOperation_t::CUBLAS_OP_N,
+                        blas_sys::cublasOperation_t::CUBLAS_OP_N,
+                        mc as i32,
+                        cout as i32,
+                        kk as i32,
+                        (&alpha) as *const f32 as *const _,
+                        cp as *const _,
+                        blas_sys::cudaDataType_t::CUDA_R_16BF,
+                        mc as i32,
+                        wp as *const _,
+                        blas_sys::cudaDataType_t::CUDA_R_16BF,
+                        kk as i32,
+                        (&beta) as *const f32 as *const _,
+                        yp as *mut _,
+                        blas_sys::cudaDataType_t::CUDA_R_16BF,
+                        plane as i32,
+                        blas_sys::cublasComputeType_t::CUBLAS_COMPUTE_32F,
+                        blas_sys::cublasGemmAlgo_t::CUBLAS_GEMM_DEFAULT,
+                    )
+                    .expect("cublas conv gemm");
+                },
+            );
+            self.count_flops(mc, cout, kk);
+            m0 += mc;
+        }
+        if bias.is_some() || epc != 0 {
+            let n = cout * plane;
+            self.launch(
+                &self.f.ltx_conv_epilogue,
+                Self::elems(n),
+                (256, 1, 1),
+                &[
+                    Arg::P(self.ptr(out)),
+                    Arg::P(self.opt(bias)),
+                    Arg::P(self.opt(res)),
+                    Arg::L(n as i64),
+                    Arg::L(plane as i64),
+                    Arg::I(bias.is_some() as i32),
+                    Arg::I(epc),
+                ],
+            );
         }
     }
 
@@ -4208,6 +4355,50 @@ impl Backend for Cuda {
                 Arg::I(epc),
             ]);
         };
+        // Large dense convs (the LTX VAE's) as chunked im2col + one cuBLAS
+        // GEMM per chunk: the implicit-GEMM kernel below ran them at ~40
+        // TFLOP/s on an RTX PRO 6000. `LTX_CUDA_CONV=mma` keeps the kernel.
+        let plane = ot * oh * ow;
+        let kk = s.k_len();
+        if s.groups == 1 && s.cin >= 64 && kk % 8 == 0 && kk <= 65535 && plane >= 4096 && !self.scalar_conv && self.conv_gemm {
+            // Chunk the voxels so the column buffer stays under ~512 MB.
+            // Chunks small enough for the column block to stay in L2 (128 MB
+            // on an RTX PRO 6000) between im2col and the GEMM; a 512 MB chunk
+            // made im2col DRAM-bound (68 % of the decode).
+            let mc_max = ((self.conv_chunk_elems) / kk).max(2048).min(plane);
+            let xp = self.ptr(x);
+            let im2col = |cp: u64, m0: usize, mc: usize| {
+                self.launch(
+                    &self.f.ltx_im2col3d,
+                    (mc.div_ceil(256).min(1024) as u32, kk as u32, 1),
+                    (256, 1, 1),
+                    &[
+                        Arg::P(xp),
+                        Arg::P(cp),
+                        Arg::L(kk as i64),
+                        Arg::L(mc as i64),
+                        Arg::L(m0 as i64),
+                        Arg::I(s.t as i32),
+                        Arg::I(s.h as i32),
+                        Arg::I(s.w as i32),
+                        Arg::I(s.k.0 as i32),
+                        Arg::I(s.k.1 as i32),
+                        Arg::I(s.k.2 as i32),
+                        Arg::I(s.stride.0 as i32),
+                        Arg::I(s.stride.1 as i32),
+                        Arg::I(s.stride.2 as i32),
+                        Arg::I(s.pad_t.0 as i32),
+                        Arg::I(s.pad_h.0 as i32),
+                        Arg::I(s.pad_w.0 as i32),
+                        Arg::I(reflect),
+                        Arg::I(oh as i32),
+                        Arg::I(ow as i32),
+                    ],
+                );
+            };
+            self.conv_gemm_core("conv3d", s.cin, s.cout, kk, plane, mc_max, w, bias, epc, res, out, &im2col);
+            return;
+        }
         let mma = self.ampere && !self.scalar_conv && s.groups == 1;
         if mma {
             let mt = (ot * oh * ow).div_ceil(128) as u32;
@@ -4269,6 +4460,31 @@ impl Backend for Cuda {
         assert!(s.cin * s.len <= x.len && s.out_len() <= out.len);
         let (epc, res) = Self::epilogue_code(&ep);
         let ol = s.out_len_1d();
+        let kk = s.cin * s.k;
+        if s.groups == 1 && s.cin >= 64 && kk % 8 == 0 && kk <= 65535 && ol >= 1024 && self.conv_gemm {
+            let mc_max = (self.conv_chunk_elems / kk).max(2048).min(ol);
+            let xp = self.ptr(x);
+            let im2col = |cp: u64, m0: usize, mc: usize| {
+                self.launch(
+                    &self.f.ltx_im2col1d,
+                    (mc.div_ceil(256).min(1024) as u32, kk as u32, 1),
+                    (256, 1, 1),
+                    &[
+                        Arg::P(xp),
+                        Arg::P(cp),
+                        Arg::L(mc as i64),
+                        Arg::L(m0 as i64),
+                        Arg::I(s.len as i32),
+                        Arg::I(s.k as i32),
+                        Arg::I(s.stride as i32),
+                        Arg::I(s.dilation as i32),
+                        Arg::I(s.pad.0 as i32),
+                    ],
+                );
+            };
+            self.conv_gemm_core("conv1d", s.cin, s.cout, kk, ol, mc_max, w, bias, epc, res, out, &im2col);
+            return;
+        }
         self.launch(
             &self.f.conv1d,
             Self::elems(s.cout * ol),
