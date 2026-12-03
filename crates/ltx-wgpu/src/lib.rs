@@ -60,6 +60,8 @@ const HEAD_SPLIT_ROPE_HEADS: &str = include_str!("shaders/head_split_rope_heads.
 const HEAD_GATE: &str = include_str!("shaders/head_gate.wgsl");
 
 const ATTN_WIDE: &str = include_str!("shaders/attn_wide.wgsl");
+// ---- ltx latent upsampler ----
+const ADD_ACT: &str = include_str!("shaders/add_act.wgsl");
 
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
@@ -2828,6 +2830,25 @@ impl Backend for Wgpu {
             ow as u32,
         ];
         self.dispatch(&pipe, &p, &[x, out], Self::grid(n.div_ceil(256)));
+    }
+
+    // ---- ltx latent upsampler ----
+    fn add_act(&self, x: &GBuf, r: &GBuf, n: usize, act: Act) {
+        assert!(n <= x.len && n <= r.len);
+        assert!((n as u64) * 4 <= self.max_binding_bytes(), "add_act: {n} elements exceed one binding");
+        if n == 0 {
+            return;
+        }
+        assert!(!Arc::ptr_eq(&x.buf, &r.buf), "add_act: x and r must differ");
+        let pipe = self.pipeline("add_act", || ADD_ACT.to_string());
+        let act_code = match act {
+            Act::None => 0,
+            Act::GeluTanh => 1,
+            Act::GeluErf => 2,
+            Act::Silu => 3,
+        };
+        let p = [n as u32, act_code, 0, 0];
+        self.dispatch(&pipe, &p, &[x, r], Self::grid(n.div_ceil(256)));
     }
 }
 

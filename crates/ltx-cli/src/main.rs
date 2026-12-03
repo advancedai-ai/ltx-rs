@@ -101,6 +101,14 @@ enum Cmd {
         cond_index: isize,
         #[arg(long, default_value_t = 1.0)]
         cond_strength: f32,
+        /// The model card's two-stage recipe: stage 1 at half the width and
+        /// height (each half a multiple of 32; default canvas 896×512),
+        /// `latent_upsampler/` ×2, then `--stage2-sigmas` at the full canvas.
+        #[arg(long)]
+        two_stage: bool,
+        /// Stage 2's ladder (distilled | stage2 | N).
+        #[arg(long, default_value = "stage2")]
+        stage2_sigmas: String,
     },
     /// strobe's chained stream offline: back-to-back clips, each after the
     /// first conditioned on the previous clip's last `--overlap` frames,
@@ -311,9 +319,18 @@ fn main() -> Result<()> {
             cond,
             cond_index,
             cond_strength,
+            two_stage,
+            stage2_sigmas,
         } => {
             let kind = resolve(run.backend);
-            with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength))
+            if two_stage {
+                if cond.is_some() {
+                    bail!("--two-stage takes no --cond (frame conditions are not ported for it)");
+                }
+                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas))
+            } else {
+                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength))
+            }
         }
         Cmd::Chain {
             run,

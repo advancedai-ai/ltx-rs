@@ -1847,6 +1847,7 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
     }
     dit_ops(p);
     text_ops(p, rng);
+    upsampler_ops(p);
 }
 
 /// The DiT's ops (`head_split_rope_heads`, `head_gate`), on their own RNG so
@@ -1947,6 +1948,7 @@ fn models<B: Backend>(p: &mut Pair<'_, B>) {
     dit_model(p);
     text_models(p);
     vae_model(p);
+    upsampler_model(p);
 }
 
 /// The ltx audio ops (`pixel_norm`, `stft_magnitude`, `log_clamp`) on
@@ -2309,4 +2311,51 @@ fn vae_model<B: Backend>(p: &mut Pair<'_, B>) {
         gm,
         cm,
     );
+}
+
+// ---- ltx latent upsampler ----
+/// `add_act` (in place `act(x + r)`), off the 256-thread grid; its own RNG.
+fn upsampler_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    let (be, cpu) = (p.be, &Cpu);
+    let mut r = Rng::new(131);
+    for (n, act) in [(1000, Act::Silu), (257, Act::None), (3, Act::GeluErf)] {
+        let (x, y) = (r.normal(n), r.normal(n));
+        let got = {
+            let gx = be.upload(&x);
+            be.add_act(&gx, &be.upload(&y), n, act);
+            be.download(&gx)
+        };
+        let want = {
+            let cx = cpu.upload(&x);
+            cpu.add_act(&cx, &cpu.upload(&y), n, act);
+            cpu.download(&cx)
+        };
+        p.record(format!("add_act {n} {act:?}"), got[..n].to_vec(), want[..n].to_vec());
+    }
+}
+
+/// The tiny latent upsampler (synthetic weights) on a `[16, 2, 3, 5]`
+/// latent, against the CPU.
+fn upsampler_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig};
+    use crate::vae::Vol;
+    let cfg = LatentUpsamplerConfig::tiny();
+    let src = ltx_core::weights::Synthetic { seed: 13 };
+    let (t, h, w) = (2, 3, 5);
+    let x = Rng::new(17).normal(cfg.in_channels * t * h * w);
+    fn run<B: Backend>(be: &B, cfg: &LatentUpsamplerConfig, src: &dyn ltx_core::weights::WeightSource, x: &[f32], d: (usize, usize, usize)) -> Vec<f32> {
+        let up = LatentUpsampler::load(be, cfg.clone(), src).expect("tiny latent upsampler");
+        let v = Vol {
+            buf: be.upload(x),
+            c: cfg.in_channels,
+            t: d.0,
+            h: d.1,
+            w: d.2,
+        };
+        let y = up.forward(be, &v).expect("upsample");
+        be.download(&y.buf)[..y.len()].to_vec()
+    }
+    let got = run(p.be, &cfg, &src, &x, (t, h, w));
+    let want = run(&Cpu, &cfg, &src, &x, (t, h, w));
+    p.record("latent upsampler tiny [16, 2, 3, 5] -> x2", got, want);
 }

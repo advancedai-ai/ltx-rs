@@ -13,7 +13,7 @@ use ltx_core::{
 };
 use ltx_model::{
     connectors::TextContext,
-    pipeline::{FrameCondition, Request, Timings},
+    pipeline::{FrameCondition, Request, Stage2, Timings, two_stage_half},
 };
 use std::path::{Path, PathBuf};
 
@@ -58,7 +58,18 @@ pub struct RunArgs {
 impl RunArgs {
     /// The recipe's 832×480×121, or a canvas the tiny VAE can hold.
     fn geometry(&self) -> Result<Geometry> {
-        let (w, h, f) = if self.synthetic { (64, 64, 17) } else { (832, 480, 121) };
+        self.geometry_for(false)
+    }
+
+    /// With `two_stage`, the model card's two-stage canvas 896×512 (stage 1
+    /// at 448×256), or 128×128 on the tiny stack.
+    fn geometry_for(&self, two_stage: bool) -> Result<Geometry> {
+        let (w, h, f) = match (self.synthetic, two_stage) {
+            (true, false) => (64, 64, 17),
+            (true, true) => (128, 128, 17),
+            (false, false) => (832, 480, 121),
+            (false, true) => (896, 512, 121),
+        };
         Ok(Geometry::new(
             self.width.unwrap_or(w),
             self.height.unwrap_or(h),
@@ -68,6 +79,10 @@ impl RunArgs {
     }
 
     fn load<B: Backend>(&self, be: &B, encoder: bool) -> Result<Loaded<B>> {
+        self.load_with(be, encoder, false)
+    }
+
+    fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
         let quant = match self.weights.as_str() {
             "native" => WeightQuant::Native,
             other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,
@@ -80,6 +95,7 @@ impl RunArgs {
                 quant,
                 audio: !self.no_audio,
                 encoder,
+                upsampler,
             },
         )
     }
@@ -114,6 +130,45 @@ fn report(t: &Timings) {
         t.decode_s,
         t.audio_s
     );
+    if t.upsample_s > 0.0 {
+        eprintln!("latent upsample {:.2}s", t.upsample_s);
+    }
+}
+
+/// The model card's two-stage recipe: stage 1 at half the canvas with
+/// `--sigmas`, the ×2 latent upsampler, stage 2 at the full canvas with
+/// `stage2_sigmas` (default the card's STAGE_2 tail).
+pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) -> Result<()> {
+    let g = a.geometry_for(true)?;
+    let half = two_stage_half(&g)?;
+    eprintln!(
+        "two-stage: stage 1 at {}x{}, stage 2 at {}x{}",
+        half.width, half.height, g.width, g.height
+    );
+    let m = a.load_with(be, false, true)?;
+    let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
+    let t0 = std::time::Instant::now();
+    let ctx = m.text.encode(be, &a.prompt)?;
+    eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
+    let req = Request {
+        geometry: g,
+        schedule: parse_sigmas(&a.sigmas)?,
+        seed: a.seed,
+        conditions: vec![],
+        audio: !a.no_audio,
+        noise: None,
+    };
+    let stage2 = Stage2 {
+        schedule: parse_sigmas(stage2_sigmas)?,
+        noise: None,
+    };
+    let mut t = Timings::default();
+    let out = m
+        .pipeline
+        .generate_two_stage(be, &ctx, up, &req, &stage2, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
+    eprintln!();
+    report(&t);
+    write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
 }
 
 pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isize, strength: f32) -> Result<()> {

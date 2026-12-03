@@ -3417,3 +3417,14 @@ extern "C" __global__ void fw_ltx_depth_to_space(u64 x_, u64 out_, long n, int t
     const long ci = ((co * st + tf % st) * sh + yo % sh) * sw + xo % sw;
     out[i] = x[((ci * t + tf / st) * (long)h + yo / sh) * w + xo / sw];
 }
+
+// ---- ltx latent upsampler ---------------------------------------------------
+// fw_add_act: in place, x[i] = act(x[i] + r[i]) for i < n (the twin of
+// add_act.wgsl; the latent upsampler's ResBlock tail).
+extern "C" __global__ void fw_add_act(u64 x_, u64 r_, long n, int act) {
+    bf16_t* x = (bf16_t*)x_;
+    const bf16_t* r = (const bf16_t*)r_;
+    const long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    x[i] = bf(apply_act(act, ld(x, i) + ld(r, i)));
+}

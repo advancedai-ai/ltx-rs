@@ -350,6 +350,9 @@ struct Kernels {
 
     // ---- ltx text ----
     attn_wide: CudaFunction,
+
+    // ---- ltx latent upsampler ----
+    add_act: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -1015,6 +1018,9 @@ impl Cuda {
 
             // ---- ltx text ----
             attn_wide: get("fw_attn_wide")?,
+
+            // ---- ltx latent upsampler ----
+            add_act: get("fw_add_act")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1447,9 +1453,11 @@ impl Cuda {
             (&k.attn_wide, "attention (wide heads, d <= 512)"),
         ];
         // ---- ltx dit ----
-        let ltx: [(&CudaFunction, &'static str); 2] = [
+        let ltx: [(&CudaFunction, &'static str); 3] = [
             (&k.head_split_rope_heads, "head_split (per-head rope)"),
             (&k.head_gate, "attention head gate"),
+            // ---- ltx latent upsampler ----
+            (&k.add_act, "add + activation"),
         ];
         // ---- ltx vae ----
         let vae: [(&CudaFunction, &'static str); 3] = [
@@ -4750,6 +4758,26 @@ impl Backend for Cuda {
                 Arg::I(oh as i32),
                 Arg::I(ow as i32),
             ],
+        );
+    }
+
+    // ---- ltx latent upsampler ----
+    fn add_act(&self, x: &CuBuf, r: &CuBuf, n: usize, act: Act) {
+        assert!(n <= x.len && n <= r.len && !x.f32 && !r.f32);
+        if n == 0 {
+            return;
+        }
+        let act_code = match act {
+            Act::None => 0,
+            Act::GeluTanh => 1,
+            Act::GeluErf => 2,
+            Act::Silu => 3,
+        };
+        self.launch(
+            &self.f.add_act,
+            Self::elems(n),
+            (256, 1, 1),
+            &[Arg::P(self.ptr(x)), Arg::P(self.ptr(r)), Arg::L(n as i64), Arg::I(act_code)],
         );
     }
 }
