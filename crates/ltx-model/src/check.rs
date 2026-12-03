@@ -2054,6 +2054,7 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
     let ta = [790.0f32];
     let kf: Vec<bool> = (0..nv).map(|r| r < h * w).collect();
     let src = Synthetic { seed: 7 };
+    #[allow(clippy::too_many_arguments)]
     fn run<B: Backend>(
         be: &B,
         cfg: &LtxDitConfig,
@@ -2064,6 +2065,7 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
         kf: &[bool],
         geo: (usize, usize, usize, usize, usize),
         cross: bool,
+        stg: &[usize],
     ) -> Vec<f32> {
         let (f, h, w, na, lt) = geo;
         let dit = LtxDit::load(be, cfg.clone(), src, &LoadOptions::default()).expect("tiny DiT loads");
@@ -2083,6 +2085,7 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
             use_cross_timestep: cross,
             isolate_modalities: false,
             keyframes: Some(kf),
+            stg_blocks: stg,
             pos: &pos,
         };
         let (vo, ao) = dit.forward(be, &inp);
@@ -2092,10 +2095,15 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
     }
     for cross in [true, false] {
         let data = [&video[..], &audio[..], &cv[..], &ca[..]];
-        let got = run(p.be, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross);
-        let want = run(&Cpu, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross);
+        let got = run(p.be, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross, &[]);
+        let want = run(&Cpu, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross, &[]);
         p.record(format!("ltx dit tiny (cross timestep {cross})"), got, want);
     }
+    // STG: block 1's self-attentions perturbed (value passthrough).
+    let data = [&video[..], &audio[..], &cv[..], &ca[..]];
+    let got = run(p.be, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), true, &[1]);
+    let want = run(&Cpu, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), true, &[1]);
+    p.record("ltx dit tiny (STG block 1)", got, want);
 
 }
 

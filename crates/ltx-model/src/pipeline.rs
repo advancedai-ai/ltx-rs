@@ -329,6 +329,7 @@ impl<B: Backend> Pipeline<B> {
                     use_cross_timestep: true,
                     isolate_modalities: false,
                     keyframes: None,
+                    stg_blocks: &[],
                     pos: &pos,
                 },
             );

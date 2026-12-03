@@ -70,6 +70,10 @@ pub struct LtxDitConfig {
     pub audio_ff_bias: bool,
     pub use_prompt_adaln_single: bool,
     pub use_keyframes_abs_pos_embedding: bool,
+    /// `perturbed_attn`: the self-attentions run `LTX2PerturbedAttnProcessor`,
+    /// so STG blocks ([`DitInputs::stg_blocks`]) take effect; without it
+    /// diffusers ignores them, and so does this port.
+    pub perturbed_attn: bool,
 }
 
 impl LtxDitConfig {
@@ -114,6 +118,7 @@ impl LtxDitConfig {
             audio_ff_bias: true,
             use_prompt_adaln_single: true,
             use_keyframes_abs_pos_embedding: true,
+            perturbed_attn: true,
         }
     }
 
@@ -232,6 +237,7 @@ impl LtxDitConfig {
             audio_ff_bias: b("audio_ff_bias", true),
             use_prompt_adaln_single: b("use_prompt_adaln_single", true),
             use_keyframes_abs_pos_embedding: b("use_keyframes_abs_pos_embedding", false),
+            perturbed_attn: b("perturbed_attn", false),
         };
         c.validate()?;
         Ok(c)
@@ -602,6 +608,12 @@ pub struct DitInputs<'a, B: Backend> {
     pub isolate_modalities: bool,
     /// Video rows that get `keyframes_abs_pos_embedding`.
     pub keyframes: Option<&'a [bool]>,
+    /// `spatio_temporal_guidance_blocks`: in these blocks the video and
+    /// audio self-attentions are perturbed (every row, the pipelines'
+    /// `perturbation_mask=None`): the output is the value projection,
+    /// gated and projected out, with no attention (`all_perturbed`). Empty
+    /// for an ordinary forward; ignored without [`LtxDitConfig::perturbed_attn`].
+    pub stg_blocks: &'a [usize],
     pub pos: &'a Positions<B>,
 }
 
@@ -964,6 +976,19 @@ impl<B: Backend> LtxDit<B> {
         lin(be, &at.out, &ws.kn, nq, Act::None, out);
     }
 
+    /// A perturbed self-attention (`LTX2PerturbedAttnProcessor` with every
+    /// row perturbed): `out = to_out(gate(to_v(x)))`, the gate logits still
+    /// taken from `x`; no Q / K, no attention.
+    fn attention_perturbed(&self, be: &B, at: &Attn<B>, x: &B::Buf, n: usize, ws: &Ws<B>, out: &B::Buf) {
+        let (h, hd) = (at.heads, at.head_dim);
+        lin(be, &at.v, x, n, Act::None, &ws.kn);
+        if let Some(g) = &at.gate {
+            lin(be, g, x, n, Act::None, &ws.logits);
+            be.head_gate(&ws.kn, n, h, hd, &ws.logits);
+        }
+        lin(be, &at.out, &ws.kn, n, Act::None, out);
+    }
+
     /// `out = ff(x)` (GELU-tanh MLP, 4× hidden), in row chunks.
     fn ff(
         &self,
@@ -1045,7 +1070,8 @@ impl<B: Backend> LtxDit<B> {
         let eps = cfg.norm_eps;
         let (vm, am) = (cfg.video_mods(), cfg.audio_mods());
 
-        for b in self.blocks.iter().take(layers) {
+        for (bi, b) in self.blocks.iter().take(layers).enumerate() {
+            let stg = cfg.perturbed_attn && inp.stg_blocks.contains(&bi);
             let vt = be.upload_table(&table(&tabs.temb_v, tabs.ev, &b.sst, vm, d));
             let at = be.upload_table(&table(&tabs.temb_a, tabs.ea, &b.audio_sst, am, a));
             let vca = be.upload_table(&table(&tabs.temb_cv, tabs.ecv, &b.video_ca_sst, 5, d));
@@ -1073,17 +1099,21 @@ impl<B: Backend> LtxDit<B> {
 
             // 1. self-attention
             be.rms_norm(&hv, nv, d, None, md(vt, 1, 0), eps, &nvb);
-            self.attention(
-                be,
-                &b.attn1,
-                &nvb,
-                nv,
-                &nvb,
-                nv,
-                Some((&inp.pos.video, &inp.pos.video)),
-                &ws,
-                &av,
-            );
+            if stg {
+                self.attention_perturbed(be, &b.attn1, &nvb, nv, &ws, &av);
+            } else {
+                self.attention(
+                    be,
+                    &b.attn1,
+                    &nvb,
+                    nv,
+                    &nvb,
+                    nv,
+                    Some((&inp.pos.video, &inp.pos.video)),
+                    &ws,
+                    &av,
+                );
+            }
             let vq = if cfg.cross_attn_mod {
                 md(vt, 7, 6)
             } else {
@@ -1091,17 +1121,21 @@ impl<B: Backend> LtxDit<B> {
             };
             be.residual_rms_norm(&hv, &av, nv, d, gt(vt, 2), None, vq, eps, &nvb);
             be.rms_norm(&ha, na, a, None, md(at, 1, 0), eps, &nab);
-            self.attention(
-                be,
-                &b.audio_attn1,
-                &nab,
-                na,
-                &nab,
-                na,
-                Some((&inp.pos.audio, &inp.pos.audio)),
-                &ws,
-                &aa,
-            );
+            if stg {
+                self.attention_perturbed(be, &b.audio_attn1, &nab, na, &ws, &aa);
+            } else {
+                self.attention(
+                    be,
+                    &b.audio_attn1,
+                    &nab,
+                    na,
+                    &nab,
+                    na,
+                    Some((&inp.pos.audio, &inp.pos.audio)),
+                    &ws,
+                    &aa,
+                );
+            }
             let aq = if cfg.audio_cross_attn_mod {
                 md(at, 7, 6)
             } else {

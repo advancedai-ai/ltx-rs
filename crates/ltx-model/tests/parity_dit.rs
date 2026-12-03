@@ -1,7 +1,8 @@
 //! The LTX-2.5 DiT against diffusers' `LTX2VideoTransformer3DModel` on the
 //! tiny fixture written by `scripts/reference/fixtures_dit.py`: RoPE tables,
 //! block 0, and the full forward with `use_cross_timestep` on and off and
-//! with `isolate_modalities`.
+//! with `isolate_modalities`, and the STG pass (perturbed self-attention in
+//! block 1, and in both blocks).
 
 use ltx_core::Backend;
 use ltx_core::weights::{SafetensorsDir, WeightSource};
@@ -73,6 +74,10 @@ struct Run {
 }
 
 fn run(src: &SafetensorsDir, cross: bool, iso: bool, layers: Option<usize>) -> Run {
+    run_stg(src, cross, iso, layers, &[])
+}
+
+fn run_stg(src: &SafetensorsDir, cross: bool, iso: bool, layers: Option<usize>, stg: &[usize]) -> Run {
     let be = Cpu;
     let cfg = LtxDitConfig::tiny();
     let dit = LtxDit::load(&be, cfg.clone(), src, &LoadOptions::default()).unwrap();
@@ -101,6 +106,7 @@ fn run(src: &SafetensorsDir, cross: bool, iso: bool, layers: Option<usize>) -> R
         use_cross_timestep: cross,
         isolate_modalities: iso,
         keyframes: Some(&kf),
+        stg_blocks: stg,
         pos: &pos,
     };
     match layers {
@@ -165,4 +171,16 @@ fn forward_without_cross_timestep_matches() {
 fn forward_isolated_matches() {
     let src = fixture();
     check_suffix(&src, run(&src, true, true, None), "_iso");
+}
+
+#[test]
+fn forward_stg_block1_matches() {
+    let src = fixture();
+    check_suffix(&src, run_stg(&src, true, false, None, &[1]), "_stg1");
+}
+
+#[test]
+fn forward_stg_both_blocks_matches() {
+    let src = fixture();
+    check_suffix(&src, run_stg(&src, true, false, None, &[0, 1]), "_stg01");
 }
