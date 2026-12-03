@@ -58,7 +58,11 @@ fn dir(root: &Path, sub: &str) -> Result<SafetensorsDir> {
 }
 
 fn json(root: &Path, sub: &str) -> Result<String> {
-    let p = root.join(sub).join("config.json");
+    json_in(&root.join(sub))
+}
+
+fn json_in(d: &Path) -> Result<String> {
+    let p = d.join("config.json");
     std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))
 }
 
@@ -78,10 +82,16 @@ pub struct LoadArgs {
     pub encoder: bool,
     /// Load the ×2 latent upsampler (`generate --two-stage`).
     pub upsampler: bool,
+    /// The DiT's directory (`config.json` + weights) instead of
+    /// `<model_dir>/transformer`, e.g. `<model_dir>/transformer_full`.
+    pub transformer_dir: Option<PathBuf>,
 }
 
 pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     if a.synthetic {
+        if a.transformer_dir.is_some() {
+            bail!("--transformer-dir loads real weights; --synthetic has none");
+        }
         let s = Synthetic { seed: 7 };
         let dit = LtxDit::load(be, LtxDitConfig::tiny(), &s, &LoadOptions { quant: a.quant })?;
         let vae = VideoVae::load(be, VaeConfig::tiny(), &s, a.encoder, true)?;
@@ -120,13 +130,14 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         bail!("--model-dir <Lightricks/LTX-2.5-Diffusers download> or --synthetic");
     };
     let t0 = std::time::Instant::now();
+    let tdir = a.transformer_dir.clone().unwrap_or_else(|| root.join("transformer"));
     let dit = LtxDit::load(
         be,
-        LtxDitConfig::from_json(&json(root, "transformer")?)?,
-        &dir(root, "transformer")?,
+        LtxDitConfig::from_json(&json_in(&tdir)?)?,
+        &SafetensorsDir::open(&tdir).with_context(|| format!("open {}", tdir.display()))?,
         &LoadOptions { quant: a.quant },
     )?;
-    eprintln!("transformer loaded in {:.1}s", t0.elapsed().as_secs_f64());
+    eprintln!("transformer ({}) loaded in {:.1}s", tdir.display(), t0.elapsed().as_secs_f64());
     let vae = VideoVae::load(
         be,
         VaeConfig::from_json(&json(root, "vae")?)?,

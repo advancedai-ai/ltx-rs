@@ -103,6 +103,7 @@ fn case(name: &str, conds: &[(isize, f32)], sigmas: &[f32]) {
         conditions,
         audio: true,
         noise: Some((get(&fx, &format!("{name}.noise_video")).0, get(&fx, &format!("{name}.noise_audio")).0)),
+        guidance: None,
     };
     eprintln!("case {name}:");
     let mut timings = Timings::default();

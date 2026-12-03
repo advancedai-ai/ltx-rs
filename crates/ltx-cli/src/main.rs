@@ -62,7 +62,9 @@ enum Cmd {
         /// first clip).
         #[arg(long, default_value_t = 0)]
         overlap: usize,
-        /// distilled | stage2 | N (the linspace ladder of N steps).
+        /// distilled | stage2 | N (the unshifted linspace ladder of N steps)
+        /// | full | full:N (the full transformer's shifted ladder, 30 or N
+        /// steps, for this canvas's tokens).
         #[arg(long, default_value = "distilled")]
         sigmas: String,
         #[arg(long)]
@@ -232,18 +234,22 @@ fn check<B: Backend>(be: &B, kind: BackendKind, ops_only: bool, report: Option<&
     Ok(())
 }
 
-pub(crate) fn parse_sigmas(s: &str) -> Result<Schedule> {
+/// `--sigmas`; `tokens` (packed video tokens, keyframes included) sets the
+/// full transformer's shift.
+pub(crate) fn parse_sigmas(s: &str, tokens: usize) -> Result<Schedule> {
+    let bad = || anyhow!("--sigmas: distilled | stage2 | N | full | full:N, got {s}");
     Ok(match s {
         "distilled" => Schedule::distilled(),
         "stage2" => Schedule::from_sigmas(&schedule::STAGE_2)?,
-        n => Schedule::linear(n.parse().map_err(|_| anyhow!("--sigmas: distilled | stage2 | N, got {n}"))?)?,
+        "full" => Schedule::full(schedule::FULL_STEPS, tokens)?,
+        f if f.starts_with("full:") => Schedule::full(f[5..].parse().map_err(|_| bad())?, tokens)?,
+        n => Schedule::linear(n.parse().map_err(|_| bad())?)?,
     })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn plan(width: usize, height: usize, frames: usize, fps: f32, overlap: usize, sigmas: &str, json: bool) -> Result<()> {
     let g = Geometry::new(width, height, frames, fps)?;
-    let sched = parse_sigmas(sigmas)?;
     let conds: Vec<Condition> = if overlap > 0 {
         vec![Condition {
             frames: overlap,
@@ -254,6 +260,7 @@ fn plan(width: usize, height: usize, frames: usize, fps: f32, overlap: usize, si
         vec![]
     };
     let cp = ConditionPlan::new(&g, &conds)?;
+    let sched = parse_sigmas(sigmas, cp.tokens())?;
     let (lf, lh, lw) = g.latent();
     let clean = cp.mask.iter().filter(|&&m| m == 1.0).count();
     let new_frames = frames - cp.conditions.first().map_or(0, |c| c.pixel_frames);
@@ -376,6 +383,7 @@ fn vae_check<B: Backend>(be: &B, dir: &Path, reference: &Path) -> Result<()> {
 }
 
 /// Every decoder stage of the dump's final latents on one backend.
+#[allow(dead_code)]
 fn vae_taps<B: Backend>(be: &B, dir: &Path, dump: &Path) -> Result<Vec<(String, Vec<f32>)>> {
     use ltx_core::weights::{SafetensorsDir, WeightSource};
     use ltx_model::vae::{VaeConfig, VideoVae, Vol};

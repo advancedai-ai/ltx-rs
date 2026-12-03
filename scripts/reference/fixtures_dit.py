@@ -16,12 +16,17 @@ under their Diffusers names, the inputs under `in.*` and outputs under
   pipelines' default);
 - `out.video_nocross` / `out.audio_nocross`: use_cross_timestep=False;
 - `out.video_iso` / `out.audio_iso`: isolate_modalities=True;
+- `out.video_stg1` / `out.audio_stg1`: spatio_temporal_guidance_blocks=[1]
+  (the pipelines' STG pass: perturbation_mask None, so every row of both
+  self-attentions in block 1 is perturbed, the value passthrough);
+- `out.video_stg01` / `out.audio_stg01`: STG blocks [0, 1];
 - `out.block0_video` / `out.block0_audio`: hidden states after block 0 of the
   default forward;
 - `out.rope_*`: the RoPE cos / sin tables.
 
 Run: /tmp/claude-0/venv/bin/python scripts/reference/fixtures_dit.py
-Versions: torch 2.15.0+cpu, diffusers 0.43.0 (also in the file metadata).
+Versions: torch 2.15.0+cpu, diffusers 0.43.0 (also in the file metadata;
+regenerated 2026-12-03 with the STG outputs, the earlier tensors unchanged).
 """
 
 import os
@@ -165,6 +170,9 @@ def main():
     h.remove()
     v_nc, a_nc = run(use_cross_timestep=False)
     v_iso, a_iso = run(use_cross_timestep=True, isolate_modalities=True)
+    v_stg1, a_stg1 = run(use_cross_timestep=True, spatio_temporal_guidance_blocks=[1])
+    v_stg01, a_stg01 = run(use_cross_timestep=True, spatio_temporal_guidance_blocks=[0, 1])
+    assert not torch.equal(v_stg1, v) and not torch.equal(a_stg1, a)
 
     vc = model.rope.prepare_video_coords(1, F, H, W, "cpu", fps=FPS)
     ac = model.audio_rope.prepare_audio_coords(1, NA, "cpu")
@@ -190,6 +198,10 @@ def main():
             "out.audio_nocross": a_nc[0],
             "out.video_iso": v_iso[0],
             "out.audio_iso": a_iso[0],
+            "out.video_stg1": v_stg1[0],
+            "out.audio_stg1": a_stg1[0],
+            "out.video_stg01": v_stg01[0],
+            "out.audio_stg01": a_stg01[0],
             "out.block0_video": block0["video"][0],
             "out.block0_audio": block0["audio"][0],
             "out.rope_video_cos": rope_v[0][0],

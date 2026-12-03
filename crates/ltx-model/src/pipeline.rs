@@ -1,5 +1,7 @@
-//! One LTX-2.5 clip: `LTX2ConditionPipeline.__call__` with guidance off
-//! (the distilled recipe strobe runs), on any [`Backend`].
+//! One LTX-2.5 clip: `LTX2ConditionPipeline.__call__` on any [`Backend`],
+//! with guidance off (the distilled recipe strobe runs) or on
+//! ([`Guidance`]: CFG against a negative prompt, STG, modality isolation and
+//! the guidance rescale, per modality, the full transformer's recipe).
 //!
 //! The prompt arrives already encoded ([`TextContext`]: Gemma 4 + the
 //! connectors live in `ltx-text`), so a chained stream encodes it once.
@@ -33,7 +35,99 @@ pub struct FrameCondition {
     pub strength: f32,
 }
 
-pub struct Request {
+/// `DEFAULT_NEGATIVE_PROMPT` (diffusers `pipelines/ltx2/utils.py`, from
+/// LTX-2's `ltx_pipelines`), the negative prompt of the model card's full
+/// recipe.
+pub const DEFAULT_NEGATIVE_PROMPT: &str = "blurry, out of focus, overexposed, underexposed, low contrast, washed out colors, excessive noise, \
+grainy texture, poor lighting, flickering, motion blur, distorted proportions, unnatural skin tones, \
+deformed facial features, asymmetrical face, missing facial features, extra limbs, disfigured hands, \
+wrong hand count, artifacts around text, inconsistent perspective, camera shake, incorrect depth of \
+field, background too sharp, background clutter, distracting reflections, harsh shadows, inconsistent \
+lighting direction, color banding, cartoonish rendering, 3D CGI look, unrealistic materials, uncanny \
+valley effect, incorrect ethnicity, wrong gender, exaggerated expressions, wrong gaze direction, \
+mismatched lip sync, silent or muted audio, distorted voice, robotic voice, echo, background noise, \
+off-sync audio, incorrect dialogue, added dialogue, repetitive speech, jittery movement, awkward \
+pauses, incorrect timing, unnatural transitions, inconsistent framing, tilted camera, flat lighting, \
+inconsistent tone, cinematic oversaturation, stylized filters, or AI artifacts.";
+
+/// `LTX2ConditionPipeline.__call__`'s guidance arguments. The defaults of
+/// [`GuidanceScales::full`] are the pipeline's (the full / SFT transformer's
+/// values); [`GuidanceScales::off`] is the distilled recipe.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuidanceScales {
+    /// `guidance_scale` / `audio_guidance_scale`: CFG against the negative
+    /// prompt, on when either is > 1.
+    pub cfg: f32,
+    pub audio_cfg: f32,
+    /// `stg_scale` / `audio_stg_scale`: on when either is > 0.
+    pub stg: f32,
+    pub audio_stg: f32,
+    /// `spatio_temporal_guidance_blocks`.
+    pub stg_blocks: Vec<usize>,
+    /// `modality_scale` / `audio_modality_scale`: on when either is > 1.
+    pub modality: f32,
+    pub audio_modality: f32,
+    /// `guidance_rescale` / `audio_guidance_rescale` (applied when > 0).
+    pub rescale: f32,
+    pub audio_rescale: f32,
+}
+
+impl GuidanceScales {
+    /// The pipeline's defaults: CFG 3 / 7, STG 1 / 1 at block 28, modality
+    /// 3 / 3, rescale 0.7 / 0.7.
+    pub fn full() -> Self {
+        Self {
+            cfg: 3.0,
+            audio_cfg: 7.0,
+            stg: 1.0,
+            audio_stg: 1.0,
+            stg_blocks: vec![28],
+            modality: 3.0,
+            audio_modality: 3.0,
+            rescale: 0.7,
+            audio_rescale: 0.7,
+        }
+    }
+
+    /// Unguided (CFG 1, STG 0, modality 1, no rescale).
+    pub fn off() -> Self {
+        Self {
+            cfg: 1.0,
+            audio_cfg: 1.0,
+            stg: 0.0,
+            audio_stg: 0.0,
+            stg_blocks: vec![],
+            modality: 1.0,
+            audio_modality: 1.0,
+            rescale: 0.0,
+            audio_rescale: 0.0,
+        }
+    }
+
+    pub fn do_cfg(&self) -> bool {
+        self.cfg > 1.0 || self.audio_cfg > 1.0
+    }
+    pub fn do_stg(&self) -> bool {
+        self.stg > 0.0 || self.audio_stg > 0.0
+    }
+    pub fn do_modality(&self) -> bool {
+        self.modality > 1.0 || self.audio_modality > 1.0
+    }
+    /// Any term or rescale that changes the step.
+    pub fn active(&self) -> bool {
+        self.do_cfg() || self.do_stg() || self.do_modality() || self.rescale > 0.0 || self.audio_rescale > 0.0
+    }
+}
+
+/// Guidance for one request: the scales and the negative prompt's context
+/// (the unconditional half of diffusers' `[negative, positive]` batch;
+/// required when CFG is on).
+pub struct Guidance<'a, B: Backend> {
+    pub scales: GuidanceScales,
+    pub negative: Option<&'a TextContext<B>>,
+}
+
+pub struct Request<'a, B: Backend> {
     pub geometry: Geometry,
     pub schedule: Schedule,
     pub seed: u64,
@@ -44,6 +138,9 @@ pub struct Request {
     /// video noise `[tokens, in_channels]` (keyframe tokens included) and
     /// the packed audio noise `[audio_frames, audio_in_channels]`.
     pub noise: Option<(Vec<f32>, Vec<f32>)>,
+    /// `None` (or scales that change nothing): the unguided loop, one DiT
+    /// forward per step.
+    pub guidance: Option<Guidance<'a, B>>,
 }
 
 pub struct Output {
@@ -180,6 +277,20 @@ pub fn concat_coords(a: &[f32], b: &[f32]) -> Vec<f32> {
     out
 }
 
+/// `rescale_noise_cfg`: `g ← r·g·(std(pos) / std(g)) + (1 − r)·g`, the
+/// standard deviations (unbiased, as `torch.std`) over the whole tensor.
+pub fn rescale_cfg(g: &mut [f32], pos: &[f32], r: f32) {
+    let std = |v: &[f32]| {
+        let n = v.len() as f64;
+        let mean = v.iter().map(|&x| x as f64).sum::<f64>() / n;
+        (v.iter().map(|&x| (x as f64 - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt()
+    };
+    let ratio = (std(pos) / std(g)) as f32;
+    for x in g.iter_mut() {
+        *x = r * (*x * ratio) + (1.0 - r) * *x;
+    }
+}
+
 /// Decoded `[3, F, H, W]` in `[-1, 1]` → u8 frames (`(x/2 + 0.5)` clamped,
 /// `·255 + 0.5` truncated, as strobe's `to_uint8_frames`).
 pub fn to_frames(x: &[f32], f: usize, h: usize, w: usize) -> Frames {
@@ -214,7 +325,7 @@ impl<B: Backend> Pipeline<B> {
         &self,
         be: &B,
         ctx: &TextContext<B>,
-        req: &Request,
+        req: &Request<'_, B>,
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Output> {
@@ -228,7 +339,7 @@ impl<B: Backend> Pipeline<B> {
         &self,
         be: &B,
         ctx: &TextContext<B>,
-        req: &Request,
+        req: &Request<'_, B>,
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Denoised> {
@@ -241,7 +352,7 @@ impl<B: Backend> Pipeline<B> {
         &self,
         be: &B,
         ctx: &TextContext<B>,
-        req: &Request,
+        req: &Request<'_, B>,
         rng: &mut Rng,
         init: Option<&Init<'_>>,
         timings: &mut Timings,
@@ -365,6 +476,19 @@ impl<B: Backend> Pipeline<B> {
             dump.push(("ctx_video".into(), vec![ctx.seq_len, dv], cv[..ctx.seq_len * dv].to_vec()));
             dump.push(("ctx_audio".into(), vec![ctx.seq_len, da], ca[..ctx.seq_len * da].to_vec()));
         }
+        // 4. Denoise.
+        let guidance = req.guidance.as_ref().filter(|g| g.scales.active());
+        if let Some(g) = guidance {
+            if g.scales.do_cfg() && g.negative.is_none() {
+                return Err(Error::Config("CFG needs the negative prompt's context".into()));
+            }
+            if g.scales.do_stg() && g.scales.stg_blocks.is_empty() {
+                return Err(Error::Config("STG needs spatio-temporal guidance blocks".into()));
+            }
+            if let Some(&b) = g.scales.stg_blocks.iter().find(|&&b| b >= cfg.layers) {
+                return Err(Error::Config(format!("STG block {b} of a {}-block DiT", cfg.layers)));
+            }
+        }
         let steps = req.schedule.steps();
         for i in 0..steps {
             let ts = std::time::Instant::now();
@@ -372,32 +496,95 @@ impl<B: Backend> Pipeline<B> {
             let t = s * TIMESTEP_SCALE;
             let tv = plan.timesteps(t);
             let (v_buf, a_buf) = (be.upload(&x), be.upload(&xa));
-            let (vv, va) = self.dit.forward(
-                be,
-                &DitInputs {
-                    video: &v_buf,
-                    audio: &a_buf,
-                    ctx_video: &ctx.video,
-                    ctx_audio: &ctx.audio,
-                    text_rows: ctx.seq_len,
-                    audio_text_rows: ctx.seq_len,
-                    video_timestep: &tv,
-                    audio_timestep: &[t],
-                    sigma: t,
-                    audio_sigma: t,
-                    use_cross_timestep: true,
-                    isolate_modalities: false,
-                    keyframes: None,
-                    pos: &pos,
-                },
-            );
-            let (vv, va) = (be.download(&vv), be.download(&va));
+            let forward = |c: &TextContext<B>, isolate: bool, stg: &[usize]| {
+                let (vv, va) = self.dit.forward(
+                    be,
+                    &DitInputs {
+                        video: &v_buf,
+                        audio: &a_buf,
+                        ctx_video: &c.video,
+                        ctx_audio: &c.audio,
+                        text_rows: c.seq_len,
+                        audio_text_rows: c.seq_len,
+                        video_timestep: &tv,
+                        audio_timestep: &[t],
+                        sigma: t,
+                        audio_sigma: t,
+                        use_cross_timestep: true,
+                        isolate_modalities: isolate,
+                        keyframes: None,
+                        stg_blocks: stg,
+                        pos: &pos,
+                    },
+                );
+                (be.download(&vv), be.download(&va))
+            };
+            let (vv, va) = forward(ctx, false, &[]);
             if dump_path.is_some() && i == 0 {
                 dump.push(("x0_video".into(), vec![n, lc], x.clone()));
                 dump.push(("x0_audio".into(), vec![na, la], xa.clone()));
                 dump.push(("v0_video".into(), vec![n, lc], vv[..n * lc].to_vec()));
                 dump.push(("v0_audio".into(), vec![na, la], va[..na * la].to_vec()));
                 dump.push(("t0_video".into(), vec![n], tv.clone()));
+            }
+            if let Some(g) = guidance {
+                let gs = &g.scales;
+                // Everything in x0 space (`convert_velocity_to_x0`), as the
+                // reference: deltas `(scale − 1)·(cond − uncond)` for CFG and
+                // modality, `scale·(cond − perturbed)` for STG.
+                let x0 = |x: &[f32], v: &[f32]| x.iter().zip(v).map(|(xj, vj)| xj - vj * s).collect::<Vec<f32>>();
+                let mut gv = x0(&x, &vv[..n * lc]);
+                let mut ga = x0(&xa, &va[..na * la]);
+                let (pv, pa) = (gv.clone(), ga.clone());
+                let mut terms: Vec<(Vec<f32>, Vec<f32>, f32, f32)> = Vec::new();
+                if gs.do_cfg() {
+                    let (uv, ua) = forward(g.negative.expect("checked"), false, &[]);
+                    terms.push((x0(&x, &uv[..n * lc]), x0(&xa, &ua[..na * la]), gs.cfg - 1.0, gs.audio_cfg - 1.0));
+                }
+                if gs.do_stg() {
+                    let (sv, sa) = forward(ctx, false, &gs.stg_blocks);
+                    terms.push((x0(&x, &sv[..n * lc]), x0(&xa, &sa[..na * la]), gs.stg, gs.audio_stg));
+                }
+                if gs.do_modality() {
+                    let (mv, ma) = forward(ctx, true, &[]);
+                    terms.push((
+                        x0(&x, &mv[..n * lc]),
+                        x0(&xa, &ma[..na * la]),
+                        gs.modality - 1.0,
+                        gs.audio_modality - 1.0,
+                    ));
+                }
+                for (uv, ua, kv, ka) in &terms {
+                    for ((o, p), u) in gv.iter_mut().zip(&pv).zip(uv) {
+                        *o += kv * (p - u);
+                    }
+                    for ((o, p), u) in ga.iter_mut().zip(&pa).zip(ua) {
+                        *o += ka * (p - u);
+                    }
+                }
+                if gs.rescale > 0.0 {
+                    rescale_cfg(&mut gv, &pv, gs.rescale);
+                }
+                if gs.audio_rescale > 0.0 {
+                    rescale_cfg(&mut ga, &pa, gs.audio_rescale);
+                }
+                // The conditioning blend in x0 space, back to velocities,
+                // Euler to σ'.
+                for r in 0..n {
+                    let m = plan.mask[r];
+                    for j in r * lc..(r + 1) * lc {
+                        let x0 = gv[j] * (1.0 - m) + clean[j] * m;
+                        let v = (x[j] - x0) / s;
+                        x[j] += (s_next - s) * v;
+                    }
+                }
+                for (xj, x0) in xa.iter_mut().zip(&ga) {
+                    let v = (*xj - x0) / s;
+                    *xj += (s_next - s) * v;
+                }
+                timings.steps_s.push(ts.elapsed().as_secs_f64());
+                on_step(i + 1, steps);
+                continue;
             }
             // x0 = x − σ·v, blended to the clean latents on conditioned rows;
             // back to a velocity, then Euler to σ'.
@@ -460,7 +647,7 @@ impl<B: Backend> Pipeline<B> {
         be: &B,
         ctx: &TextContext<B>,
         up: &LatentUpsampler<B>,
-        req: &Request,
+        req: &Request<'_, B>,
         stage2: &Stage2,
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),
@@ -486,6 +673,10 @@ impl<B: Backend> Pipeline<B> {
             conditions: Vec::new(),
             audio: req.audio,
             noise: req.noise.clone(),
+            guidance: req.guidance.as_ref().map(|g| Guidance {
+                scales: g.scales.clone(),
+                negative: g.negative,
+            }),
         };
         let d1 = self.denoise_from(be, ctx, &r1, &mut rng, None, timings, &mut |i, _| on_step(i, total))?;
 
@@ -501,6 +692,10 @@ impl<B: Backend> Pipeline<B> {
             conditions: Vec::new(),
             audio: req.audio,
             noise: stage2.noise.clone(),
+            guidance: req.guidance.as_ref().map(|g| Guidance {
+                scales: g.scales.clone(),
+                negative: g.negative,
+            }),
         };
         // Stage 1's audio latents go through `_denormalize_audio_latents`
         // (output_type "latent") and `_normalize_audio_latents` (stage 2's
@@ -546,7 +741,7 @@ impl<B: Backend> Pipeline<B> {
         be: &B,
         ctx: &TextContext<B>,
         up: &LatentUpsampler<B>,
-        req: &Request,
+        req: &Request<'_, B>,
         stage2: &Stage2,
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),

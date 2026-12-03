@@ -105,6 +105,7 @@ fn two_stage_matches_diffusers() {
         conditions: Vec::new(),
         audio: true,
         noise: Some(noise1.clone()),
+        guidance: None,
     };
     let d1 = pipe.denoise(&be, &ctx, &r1, &mut Timings::default(), &mut |_, _| {}).unwrap();
     worst = worst.max(rel("stage 1 latents", &d1.latents, &get(&fx, "s1.latents").0));
@@ -124,6 +125,7 @@ fn two_stage_matches_diffusers() {
     let req = Request {
         geometry: g,
         noise: Some(noise1),
+        guidance: None,
         ..r1
     };
     let stage2 = Stage2 {
