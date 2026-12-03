@@ -28,6 +28,8 @@ pub const MAX_TEXT: usize = 1024;
 pub struct Text<B: Backend> {
     tokenizer: Option<Tokenizer>,
     gemma: Gemma<B>,
+    /// The text encoder's shards when its layers are read per prompt.
+    layers: Option<SafetensorsDir>,
     connectors: Connectors<B>,
     max_len: usize,
 }
@@ -44,7 +46,8 @@ impl<B: Backend> Text<B> {
                 .map(|b| b as u32 % self.gemma.cfg.vocab as u32)
                 .collect(),
         };
-        Ok(ltx_text::encode_ids(be, &self.gemma, &self.connectors, &ids, self.max_len)?)
+        let layers = self.layers.as_ref().map(|d| d as &dyn ltx_core::weights::WeightSource);
+        Ok(ltx_text::encode_ids_from(be, &self.gemma, layers, &self.connectors, &ids, self.max_len)?)
     }
 }
 
@@ -97,6 +100,7 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             text: Text {
                 tokenizer: None,
                 gemma,
+                layers: None,
                 connectors,
                 max_len: 16,
             },
@@ -146,6 +150,7 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         text: Text {
             tokenizer: Some(tokenizer),
             gemma,
+            layers: (!resident).then_some(te),
             connectors,
             max_len: MAX_TEXT,
         },

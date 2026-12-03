@@ -40,12 +40,27 @@ pub fn encode_ids<B: Backend>(
     ids: &[u32],
     max_len: usize,
 ) -> Result<TextContext<B>> {
+    encode_ids_from(be, gemma, None, conn, ids, max_len)
+}
+
+/// [`encode_ids`] with Gemma's layers read from `layers` as they are needed
+/// (a model loaded with `resident: false`), or resident when `None`.
+pub fn encode_ids_from<B: Backend>(
+    be: &B,
+    gemma: &Gemma<B>,
+    layers: Option<&dyn ltx_core::weights::WeightSource>,
+    conn: &Connectors<B>,
+    ids: &[u32],
+    max_len: usize,
+) -> Result<TextContext<B>> {
     let n = ids.len();
     let mut inp = conn.begin(be, n);
     if n > 0 {
-        gemma.encode(be, ids, max_len - n, &mut |l, buf| {
-            conn.add_layer(be, &mut inp, l, buf, 0)
-        })?;
+        let mut sink = |l: usize, buf: &B::Buf| conn.add_layer(be, &mut inp, l, buf, 0);
+        match layers {
+            Some(src) => gemma.encode_streamed(be, src, ids, max_len - n, &mut sink)?,
+            None => gemma.encode(be, ids, max_len - n, &mut sink)?,
+        }
     } else {
         for l in 0..gemma.cfg.states() {
             conn.add_layer(be, &mut inp, l, &be.alloc(1), 0)?;

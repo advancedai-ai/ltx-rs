@@ -91,6 +91,37 @@ fn squeeze(s: &[usize]) -> Vec<usize> {
     s.iter().copied().filter(|&d| d != 1).collect()
 }
 
+/// The shards a directory's `*.safetensors.index.json` names, when it has
+/// exactly one index (a Diffusers / transformers checkpoint); otherwise
+/// every file. LTX-2.5's `transformer/` also holds a duplicate 8-shard set
+/// and `connectors/` a single-file copy beside the indexed shards.
+fn index_shards(dir: &Path, all: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
+    let idx: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with(".safetensors.index.json"))
+        .collect();
+    let [idx] = idx.as_slice() else {
+        return Ok(all);
+    };
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(idx)?)
+        .map_err(|e| Error::Weights(format!("{}: {e}", idx.display())))?;
+    let map = v["weight_map"]
+        .as_object()
+        .ok_or_else(|| Error::Weights(format!("{}: no weight_map", idx.display())))?;
+    let mut names: Vec<&str> = map.values().filter_map(|f| f.as_str()).collect();
+    names.sort();
+    names.dedup();
+    let shards: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
+    if let Some(m) = shards.iter().find(|p| !p.is_file()) {
+        return Err(Error::Weights(format!(
+            "{} names {}, which is missing",
+            idx.display(),
+            m.display()
+        )));
+    }
+    Ok(shards)
+}
+
 /// All `*.safetensors` under one or more directories (or files). Later
 /// entries shadow earlier ones, so a variant directory can overlay the base.
 pub struct SafetensorsDir {
@@ -113,7 +144,7 @@ impl SafetensorsDir {
                     .filter(|p| p.extension().is_some_and(|e| e == "safetensors"))
                     .collect();
                 v.sort();
-                files.extend(v);
+                files.extend(index_shards(path, v)?);
             } else if path.is_file() {
                 files.push(path.clone());
             } else {
@@ -491,3 +522,32 @@ pub fn manifest_params(m: &Manifest) -> usize {
     m.iter().map(|(_, s)| s.iter().product::<usize>()).sum()
 }
 
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    #[test]
+    fn an_index_picks_its_shards_and_ignores_duplicates() {
+        let d = std::env::temp_dir().join(format!("ltx-index-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let t = |name: &str, key: &str, v: f32| {
+            let data = v.to_le_bytes().to_vec();
+            let view = safetensors::tensor::TensorView::new(safetensors::Dtype::F32, vec![1], &data).unwrap();
+            safetensors::serialize_to_file([(key, view)], None, &d.join(name)).unwrap();
+        };
+        t("m-00001-of-00002.safetensors", "a", 1.0);
+        t("m-00002-of-00002.safetensors", "b", 2.0);
+        // A stale duplicate set that sorts after the indexed one.
+        t("m-00001-of-00008.safetensors", "a", 9.0);
+        std::fs::write(
+            d.join("m.safetensors.index.json"),
+            r#"{"metadata":{},"weight_map":{"a":"m-00001-of-00002.safetensors","b":"m-00002-of-00002.safetensors"}}"#,
+        )
+        .unwrap();
+        let s = SafetensorsDir::open(&d).unwrap();
+        assert_eq!(s.files().len(), 2);
+        assert_eq!(s.get("a", &[1]).unwrap(), vec![1.0]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
