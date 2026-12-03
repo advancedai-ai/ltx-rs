@@ -155,7 +155,27 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     };
     let te = dir(root, "text_encoder")?;
     // Layers are read per prompt unless LTX_TEXT_RESIDENT=1 (23.9 GB in bf16).
-    let resident = std::env::var("LTX_TEXT_RESIDENT").is_ok_and(|v| v == "1");
+    // Resident when the device has room for the layers plus a reserve for
+    // activations and the VAE decode (`auto`, as h3-rs's encoder placement);
+    // else read per prompt (35 s per prompt on an RTX PRO 6000 from NVMe).
+    // `LTX_TEXT_RESIDENT=1 | 0` forces it.
+    let need: u64 = te
+        .files()
+        .iter()
+        .filter_map(|f| std::fs::metadata(f).ok().map(|m| m.len()))
+        .sum();
+    let reserve = 16u64 << 30;
+    let resident = match std::env::var("LTX_TEXT_RESIDENT").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => be.memory_free().is_some_and(|free| free as u64 >= need + reserve),
+    };
+    eprintln!(
+        "text encoder: {} ({:.1} GB; device free {})",
+        if resident { "resident" } else { "streamed per prompt" },
+        need as f64 / 1e9,
+        be.memory_free().map_or("unknown".into(), |f| format!("{:.1} GB", f as f64 / 1e9))
+    );
     let gemma = Gemma::open(be, &te, GemmaConfig::ltx25(), WeightQuant::Native, resident)?;
     let connectors = Connectors::load(be, &dir(root, "connectors")?, ConnectorsConfig::ltx25())?;
     let upsampler = match a.upsampler {

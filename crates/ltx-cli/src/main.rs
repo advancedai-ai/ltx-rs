@@ -91,6 +91,18 @@ enum Cmd {
         #[arg(long)]
         dump: PathBuf,
     },
+    /// Time the video VAE decode of an `LTX_DUMP` file's latents (loads only
+    /// the VAE).
+    VaeBench {
+        #[arg(long, value_enum, default_value = "auto")]
+        backend: BackendKind,
+        #[arg(long)]
+        vae: PathBuf,
+        #[arg(long)]
+        dump: PathBuf,
+        #[arg(long, default_value_t = 3)]
+        repeat: usize,
+    },
     /// One clip from a prompt (optionally conditioned on frames).
     Generate {
         #[command(flatten)]
@@ -317,6 +329,10 @@ fn main() -> Result<()> {
             json,
         } => plan(width, height, frames, fps, overlap, &sigmas, json),
         Cmd::VaeCompare { vae, dump } => vae_compare(&vae, &dump),
+        Cmd::VaeBench { backend, vae, dump, repeat } => {
+            let kind = resolve(backend);
+            with_backend!(kind, |be| vae_bench(&be, &vae, &dump, repeat))
+        }
         Cmd::VaeCheck { backend, vae, reference } => {
             let kind = resolve(backend);
             with_backend!(kind, |be| vae_check(&be, &vae, &reference))
@@ -446,4 +462,34 @@ fn vae_compare(dir: &Path, dump: &Path) -> Result<()> {
         let _ = (dir, dump);
         bail!("vae-compare needs a build with both cuda and wgpu")
     }
+}
+
+fn vae_bench<B: Backend>(be: &B, dir: &Path, dump: &Path, repeat: usize) -> Result<()> {
+    use ltx_core::weights::{SafetensorsDir, WeightSource};
+    use ltx_model::vae::{VaeConfig, VideoVae, Vol};
+    let cfg = VaeConfig::from_json(&std::fs::read_to_string(dir.join("config.json"))?)?;
+    let vae = VideoVae::load(be, cfg, &SafetensorsDir::open(dir)?, false, true)?;
+    let d = SafetensorsDir::open(dump)?;
+    let lat: Vec<usize> = d
+        .metadata("latent")
+        .context("dump without latent dims")?
+        .split(',')
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let (lf, lh, lw) = (lat[0], lat[1], lat[2]);
+    let s = d.shape("final_video")?;
+    let lc = s[1];
+    let host = d.get("final_video", &s)?;
+    for i in 0..repeat {
+        let rows = be.upload(&host[..lf * lh * lw * lc]);
+        let z = be.alloc(lc * lf * lh * lw);
+        be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
+        vae.denormalize(be, &z, lf * lh * lw);
+        be.sync();
+        let t0 = std::time::Instant::now();
+        let out = vae.decode(be, &Vol { buf: z, c: lc, t: lf, h: lh, w: lw })?;
+        be.sync();
+        println!("{}: decode {i} {:.3}s -> {:?}", be.name(), t0.elapsed().as_secs_f64(), [out.c, out.t, out.h, out.w]);
+    }
+    Ok(())
 }

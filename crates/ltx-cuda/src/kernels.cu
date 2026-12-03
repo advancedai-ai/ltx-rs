@@ -3428,3 +3428,63 @@ extern "C" __global__ void fw_add_act(u64 x_, u64 r_, long n, int act) {
     if (i >= n) return;
     x[i] = bf(apply_act(act, ld(x, i) + ld(r, i)));
 }
+
+// ---- ltx conv3d as im2col + cuBLAS ------------------------------------------
+// fw_ltx_im2col3d: col[k][m] for k = (ci, dt, dy, dx) and the chunk's output
+// voxels m (global m0 + m, (to, oy, ox) order), zero outside the volume in
+// time and zero / reflect outside it in space; adjacent threads take adjacent
+// voxels of one k (coalesced along x).
+extern "C" __global__ void fw_ltx_im2col3d(u64 x_, u64 col_, long kk, long mc, long m0, int t, int h, int w,
+                                           int kt, int kh, int kw, int st, int sh, int sw,
+                                           int pt0, int ph0, int pw0, int reflect, int oh, int ow) {
+    // One row k of col per blockIdx.y (the tap decoded once per block);
+    // threads walk the chunk's voxels with 32-bit index math.
+    const unsigned short* x = (const unsigned short*)x_;
+    const int k = blockIdx.y;
+    const int dx = k % kw, dy = (k / kw) % kh, dt = (k / (kw * kh)) % kt, ci = k / (kw * kh * kt);
+    const unsigned short* xc = x + (long)ci * t * h * w;
+    unsigned short* row = (unsigned short*)col_ + (long)k * mc;
+    const int ohw = oh * ow, mcn = (int)mc, base = (int)m0;
+    for (int m = blockIdx.x * blockDim.x + threadIdx.x; m < mcn; m += gridDim.x * blockDim.x) {
+        const int gm = base + m;
+        const int to = gm / ohw, r = gm - to * ohw, oy = r / ow, ox = r - oy * ow;
+        unsigned short v = 0;
+        const int ti = to * st + dt - pt0;
+        if (ti >= 0 && ti < t) {
+            const int yi = pad_index(oy * sh + dy - ph0, h, reflect);
+            const int xi = pad_index(ox * sw + dx - pw0, w, reflect);
+            if (yi >= 0 && xi >= 0) v = xc[((long)ti * h + yi) * w + xi];
+        }
+        row[m] = v;
+    }
+}
+
+// fw_ltx_conv_epilogue: in place on out [cout, plane]: + bias[co], then the
+// conv epilogue (1 relu, 2 relu(y + res), 3 y + res).
+extern "C" __global__ void fw_ltx_conv_epilogue(u64 out_, u64 bias_, u64 res_, long n, long plane,
+                                                int has_bias, int ep) {
+    bf16_t* out = (bf16_t*)out_;
+    const bf16_t *bias = (const bf16_t*)bias_, *res = (const bf16_t*)res_;
+    const long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float v = ld(out, i) + (has_bias ? ld(bias, i / plane) : 0.0f);
+    if (ep == 1) v = fmaxf(v, 0.0f);
+    if (ep == 2) v = fmaxf(v + ld(res, i), 0.0f);
+    if (ep == 3) v += ld(res, i);
+    out[i] = bf(v);
+}
+
+// fw_ltx_im2col1d: col[k][m] for k = (ci, j) and output positions m0 + m:
+// x[ci, m·stride + j·dil − pad0], zero outside [0, len).
+extern "C" __global__ void fw_ltx_im2col1d(u64 x_, u64 col_, long mc, long m0, int len, int k,
+                                           int stride, int dil, int pad0) {
+    const unsigned short* x = (const unsigned short*)x_;
+    const int kk = blockIdx.y, ci = kk / k, j = kk - ci * k;
+    const unsigned short* xc = x + (long)ci * len;
+    unsigned short* row = (unsigned short*)col_ + (long)kk * mc;
+    const int mcn = (int)mc, base = (int)m0;
+    for (int m = blockIdx.x * blockDim.x + threadIdx.x; m < mcn; m += gridDim.x * blockDim.x) {
+        const int p = (base + m) * stride + j * dil - pad0;
+        row[m] = (p >= 0 && p < len) ? xc[p] : (unsigned short)0;
+    }
+}

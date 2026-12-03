@@ -1856,7 +1856,64 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
     }
     dit_ops(p);
     text_ops(p, rng);
+    conv_gemm_ops(p);
     upsampler_ops(p);
+}
+
+/// conv3d at shapes that take CUDA's im2col + cuBLAS path (cin ≥ 64, ≥ 4096
+/// output voxels): the LTX decoder's padded-time zero-pad conv with a
+/// residual, a causal reflect conv with relu(y + r), a strided
+/// downsampler; its own RNG.
+fn conv_gemm_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    let mut rng = Rng::new(0xc0_77);
+    let (c, t, h, w) = (64, 6, 32, 40);
+    let x = rng.normal(c * t * h * w);
+    let s1 = Conv3dShape {
+        spatial_pad: Pad::Zero,
+        pad_t: (0, 0),
+        ..Conv3dShape::same(c, 72, t, h, w, 3)
+    };
+    let (w1, b1) = (rng.uniform(72 * s1.k_len(), 0.05), rng.normal(72));
+    let r1 = rng.normal(s1.out_len());
+    p.op("conv3d gemm-path zero pad + add", |r| {
+        r.conv3d(&x, &s1, &w1, Some(&b1), Ep::Add(&r1))
+    });
+    let s2 = Conv3dShape::causal(c, 64, t, h, w, 3);
+    let (w2, b2) = (rng.uniform(64 * s2.k_len(), 0.05), rng.normal(64));
+    let r2 = rng.normal(s2.out_len());
+    p.op("conv3d gemm-path causal reflect add-relu", |r| {
+        r.conv3d(&x, &s2, &w2, Some(&b2), Ep::AddRelu(&r2))
+    });
+    let x3 = rng.normal(c * 8 * 64 * 64);
+    let s3 = Conv3dShape {
+        stride: (2, 2, 2),
+        pad_h: (0, 1),
+        pad_w: (0, 1),
+        ..Conv3dShape::causal(c, 32, 8, 64, 64, 3)
+    };
+    let (w3, b3) = (rng.uniform(32 * s3.k_len(), 0.05), rng.normal(32));
+    p.op("conv3d gemm-path strided", |r| r.conv3d(&x3, &s3, &w3, Some(&b3), Ep::None));
+    // conv1d through the same path: the vocoder's dilated resblock convs
+    // and a strided one.
+    let (c, len) = (96, 1500);
+    let x1 = rng.normal(c * len);
+    for (cout, k, stride, dil, pad) in [(96, 7, 1, 3, (9, 9)), (64, 11, 2, 1, (5, 5)), (80, 3, 1, 5, (5, 5))] {
+        let s = Conv1dShape {
+            cin: c,
+            cout,
+            groups: 1,
+            len,
+            k,
+            stride,
+            dilation: dil,
+            pad,
+        };
+        let (w, b) = (rng.uniform(cout * c * k, 0.05), rng.normal(cout));
+        let r1 = rng.normal(s.out_len());
+        p.op(format!("conv1d gemm-path k{k} s{stride} d{dil} add"), |r| {
+            r.conv1d(&x1, &s, &w, Some(&b), Ep::Add(&r1))
+        });
+    }
 }
 
 /// The DiT's ops (`head_split_rope_heads`, `head_gate`), on their own RNG so

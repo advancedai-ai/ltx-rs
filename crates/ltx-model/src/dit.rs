@@ -522,6 +522,28 @@ pub fn manifest(cfg: &LtxDitConfig) -> Manifest {
 }
 
 /// Load options.
+/// 8-bit attention for the video self-attention (opt-in; h3-rs's kernels):
+/// INT8 Q·Kᵀ (SageAttention's recipe), optionally FP8 P·V as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Attn8 {
+    #[default]
+    Off,
+    Qk8,
+    Pv8,
+}
+
+impl std::str::FromStr for Attn8 {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "off" => Ok(Self::Off),
+            "qk8" => Ok(Self::Qk8),
+            "pv8" => Ok(Self::Pv8),
+            o => Err(format!("{o}: off | qk8 | pv8")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LoadOptions {
     /// Format of the block linears ([`WeightQuant::for_block`] /
@@ -619,6 +641,8 @@ pub struct DitInputs<'a, B: Backend> {
 
 pub struct LtxDit<B: Backend> {
     pub cfg: LtxDitConfig,
+    /// 8-bit attention on the video self-attention (set after load).
+    pub attn8: Attn8,
     proj_in: Linear<B>,
     audio_proj_in: Linear<B>,
     keyframes: Option<Vec<f32>>,
@@ -851,6 +875,7 @@ impl<B: Backend> LtxDit<B> {
         }
         let ada = |k: &str, dim: usize, n: usize| AdaLnSingle::load(be, src, &shapes, k, dim, n);
         Ok(Self {
+            attn8: Attn8::Off,
             proj_in: plain("proj_in", true)?,
             audio_proj_in: plain("audio_proj_in", true)?,
             keyframes: if cfg.use_keyframes_abs_pos_embedding {
@@ -968,7 +993,27 @@ impl<B: Backend> LtxDit<B> {
         }
         lin(be, &at.v, kv, nk, Act::None, &ws.tv);
         be.head_split(&ws.tv, nk, inner, 0, h, hd, None, None, &ws.qn);
-        be.attention(&ws.tq, &ws.tk, &ws.qn, h, h, nq, nk, hd, false, &ws.kn);
+        // The video self-attention (6240 × 6240 at 832×480) is the only
+        // call large enough for the 8-bit kernels to matter.
+        match self.attn8 {
+            Attn8::Off => be.attention(&ws.tq, &ws.tk, &ws.qn, h, h, nq, nk, hd, false, &ws.kn),
+            _ if nq != nk || nq < 1024 => {
+                be.attention(&ws.tq, &ws.tk, &ws.qn, h, h, nq, nk, hd, false, &ws.kn)
+            }
+            a => be.attention_qk8(
+                &ws.tq,
+                &ws.tk,
+                &ws.qn,
+                h,
+                h,
+                nq,
+                nk,
+                hd,
+                false,
+                a == Attn8::Pv8,
+                &ws.kn,
+            ),
+        }
         if let Some(g) = &at.gate {
             lin(be, g, x, nq, Act::None, &ws.logits);
             be.head_gate(&ws.kn, nq, h, hd, &ws.logits);
