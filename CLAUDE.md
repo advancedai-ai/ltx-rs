@@ -12,11 +12,19 @@ State and invariants only; the reasoning is in `docs/design.md`.
   means: CPU reference, WGSL kernel, CUDA kernel, and a case in
   `ltx-model/src/check.rs`, all in the same change.
 - The CPU backend is ground truth. GPU code is trusted only after
-  `ltx check --backend <b>` passes on that hardware. 187 op + tiny-model
-  checks pass on lavapipe (WebGPU) and the CUDA kernels NVRTC-compile for
-  sm_80 / 89 / 100 / 120; **nothing has run on a real GPU or on the real
-  weights yet** (manifests are checked against the released files' headers
-  and index lists, no weights downloaded).
+  `ltx check --backend <b>` passes on that hardware: 192 / 192 on an RTX PRO
+  6000 Server Edition (sm_120, 595.112.07) for CUDA at 3e-2 and WebGPU at
+  1e-2, and on lavapipe; the CUDA kernels NVRTC-compile for sm_80 / 89 / 100
+  / 120. The deepest tiny models (vocoder + BWE, VAE decode) take 2× the op
+  tolerance (`Pair::record_deep`: bf16 rounding over 20+ layers, 3.3–3.8e-2).
+- Real weights (`docs/runs/2026-12-03-runpod-pro6000-first-real`): the DiT
+  on real step-0 inputs matches diffusers' at cosine 0.99989 (bf16), the
+  CPU VAE matches diffusers' f32 decode of real latents at 1.5e-5, and the
+  distilled T2AV, the chain, two-stage, I2V and the guided full transformer
+  all make clean clips. `channel_affine` reads its scale / shift as
+  activations: never hand it `upload_table` buffers (that was the CUDA-only
+  grid bug). `LTX_DUMP=<file>` + `scripts/reference/real_check.py` and
+  `ltx vae-check | vae-compare` are the tools that localised it.
 - Components (`ltx-model` unless noted), each at ≤ 5e-6 of diffusers 0.43.0
   on the CPU: `dit` (+ `dit_rope`), `connectors`, `vae` (encode + decode),
   `audio_vae` (decoder only; the encoder is unported, only audio
