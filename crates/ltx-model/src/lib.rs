@@ -11,3 +11,4 @@ pub mod audio_vae;
 pub mod vocoder;
 
 pub mod vae;
+pub mod latent_upsampler;

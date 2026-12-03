@@ -1854,6 +1854,18 @@ impl Backend for Cpu {
             }
         });
     }
+
+    // ---- ltx latent upsampler ----
+    fn add_act(&self, x: &CpuBuf, r: &CpuBuf, n: usize, a: Act) {
+        if Arc::ptr_eq(&x.0, &r.0) {
+            for v in x.w()[..n].iter_mut() {
+                *v = act(a, *v + *v);
+            }
+            return;
+        }
+        let r = r.r();
+        x.w()[..n].par_iter_mut().zip(&r[..n]).for_each(|(v, rv)| *v = act(a, *v + rv));
+    }
 }
 
 #[cfg(test)]

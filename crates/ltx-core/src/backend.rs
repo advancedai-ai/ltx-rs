@@ -1001,4 +1001,9 @@ pub trait Backend {
         drop_front: usize,
         out: &Self::Buf,
     );
+
+    // ---- ltx latent upsampler ----
+    /// In place over `n` elements: `x = act(x + r)` (the latent upsampler's
+    /// `ResBlock` tail, `silu(norm2(conv2(·)) + residual)`).
+    fn add_act(&self, x: &Self::Buf, r: &Self::Buf, n: usize, act: Act);
 }
