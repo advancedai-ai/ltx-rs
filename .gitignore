@@ -5,3 +5,4 @@
 /.wrangler
 /.task
 /.nvrtc
+__pycache__/

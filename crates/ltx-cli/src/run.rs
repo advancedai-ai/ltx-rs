@@ -140,6 +140,7 @@ pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isi
         conditions,
         audio: !a.no_audio,
         noise: None,
+        guidance: None,
     };
     let mut t = Timings::default();
     let out = m.pipeline.generate(be, &ctx, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
@@ -185,6 +186,7 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
                 .collect(),
             audio: !self.a.no_audio,
             noise: None,
+            guidance: None,
         };
         debug_assert!(cond.is_none_or(|f| f.t == self.overlap));
         let mut t = Timings::default();
