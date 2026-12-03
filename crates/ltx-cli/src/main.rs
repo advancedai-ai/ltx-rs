@@ -68,6 +68,27 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Decode a crop of real latents through the video VAE on a backend and
+    /// compare each decoder stage with a diffusers reference
+    /// (`scripts/reference/real_vae_ref.py`).
+    VaeCheck {
+        #[arg(long, value_enum, default_value = "auto")]
+        backend: BackendKind,
+        /// The checkpoint's `vae/` directory.
+        #[arg(long)]
+        vae: PathBuf,
+        #[arg(long = "ref")]
+        reference: PathBuf,
+    },
+    /// Decode the final latents of an `LTX_DUMP` file through the video VAE
+    /// on CUDA and on WebGPU and compare every decoder stage (finds kernels
+    /// that fail only at full size).
+    VaeCompare {
+        #[arg(long)]
+        vae: PathBuf,
+        #[arg(long)]
+        dump: PathBuf,
+    },
     /// One clip from a prompt (optionally conditioned on frames).
     Generate {
         #[command(flatten)]
@@ -280,6 +301,11 @@ fn main() -> Result<()> {
             sigmas,
             json,
         } => plan(width, height, frames, fps, overlap, &sigmas, json),
+        Cmd::VaeCompare { vae, dump } => vae_compare(&vae, &dump),
+        Cmd::VaeCheck { backend, vae, reference } => {
+            let kind = resolve(backend);
+            with_backend!(kind, |be| vae_check(&be, &vae, &reference))
+        }
         Cmd::Generate {
             run,
             cond,
@@ -298,5 +324,101 @@ fn main() -> Result<()> {
             let kind = resolve(run.backend);
             with_backend!(kind, |be| run::chain(&be, &run, clips, overlap, &next_prompts))
         }
+    }
+}
+
+fn vae_check<B: Backend>(be: &B, dir: &Path, reference: &Path) -> Result<()> {
+    use ltx_core::weights::{SafetensorsDir, WeightSource};
+    use ltx_model::vae::{VaeConfig, VideoVae, Vol};
+    let rel = |a: &[f32], b: &[f32]| {
+        let scale = b.iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
+        a.iter().zip(b).fold(0f32, |m, (x, y)| m.max((x - y).abs())) / scale
+    };
+    let cfg = VaeConfig::from_json(&std::fs::read_to_string(dir.join("config.json"))?)?;
+    let vae = VideoVae::load(be, cfg, &SafetensorsDir::open(dir)?, false, true)?;
+    let r = SafetensorsDir::open(reference)?;
+    let s = r.shape("latents")?;
+    let z = Vol {
+        buf: be.upload(&r.get("latents", &s)?),
+        c: s[0],
+        t: s[1],
+        h: s[2],
+        w: s[3],
+    };
+    println!("{}", be.name());
+    let out = vae.decode_tapped(be, &z, &mut |name, v| {
+        let (Ok(sh), true) = (r.shape(name), true) else { return };
+        let want = r.get(name, &sh).expect("reference stage");
+        let got = be.download(&v.buf);
+        println!("{name:8} {:?} rel {:.2e}", [v.c, v.t, v.h, v.w], rel(&got[..want.len()], &want));
+    })?;
+    let sh = r.shape("out")?;
+    let want = r.get("out", &sh)?;
+    println!("frames   {sh:?} rel {:.2e}", rel(&be.download(&out.buf)[..want.len()], &want));
+    Ok(())
+}
+
+/// Every decoder stage of the dump's final latents on one backend.
+fn vae_taps<B: Backend>(be: &B, dir: &Path, dump: &Path) -> Result<Vec<(String, Vec<f32>)>> {
+    use ltx_core::weights::{SafetensorsDir, WeightSource};
+    use ltx_model::vae::{VaeConfig, VideoVae, Vol};
+    let cfg = VaeConfig::from_json(&std::fs::read_to_string(dir.join("config.json"))?)?;
+    let vae = VideoVae::load(be, cfg, &SafetensorsDir::open(dir)?, false, true)?;
+    let d = SafetensorsDir::open(dump)?;
+    let lat: Vec<usize> = d
+        .metadata("latent")
+        .context("dump without latent dims")?
+        .split(',')
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let (lf, lh, lw) = (lat[0], lat[1], lat[2]);
+    let s = d.shape("final_video")?;
+    let lc = s[1];
+    let rows = be.upload(&d.get("final_video", &s)?[..lf * lh * lw * lc]);
+    let z = be.alloc(lc * lf * lh * lw);
+    be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
+    vae.denormalize(be, &z, lf * lh * lw);
+    let mut taps = Vec::new();
+    let t0 = std::time::Instant::now();
+    let out = vae.decode_tapped(
+        be,
+        &Vol {
+            buf: z,
+            c: lc,
+            t: lf,
+            h: lh,
+            w: lw,
+        },
+        &mut |name, v| taps.push((format!("{name} {:?}", [v.c, v.t, v.h, v.w]), be.download(&v.buf))),
+    )?;
+    taps.push((format!("frames {:?}", [out.c, out.t, out.h, out.w]), be.download(&out.buf)));
+    eprintln!("{}: decode with taps {:.1}s", be.name(), t0.elapsed().as_secs_f64());
+    Ok(taps)
+}
+
+fn vae_compare(dir: &Path, dump: &Path) -> Result<()> {
+    #[cfg(all(feature = "wgpu", any(feature = "cuda", feature = "cuda-13")))]
+    {
+        let a = vae_taps(&ltx_cuda::Cuda::new(0).map_err(|e| anyhow!("{e}"))?, dir, dump)?;
+        let b = vae_taps(&ltx_wgpu::Wgpu::new().map_err(|e| anyhow!("{e}"))?, dir, dump)?;
+        for ((name, x), (_, y)) in a.iter().zip(&b) {
+            let n = x.len().min(y.len());
+            let scale = y[..n].iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
+            let (mut worst, mut at) = (0f32, 0usize);
+            for i in 0..n {
+                let e = (x[i] - y[i]).abs();
+                if e > worst {
+                    (worst, at) = (e, i);
+                }
+            }
+            let bad = (0..n).filter(|&i| (x[i] - y[i]).abs() > 0.1 * scale).count();
+            println!("{name:32} rel {:.2e}  worst at {at} of {n}, {bad} elems over 10%", worst / scale);
+        }
+        Ok(())
+    }
+    #[cfg(not(all(feature = "wgpu", any(feature = "cuda", feature = "cuda-13"))))]
+    {
+        let _ = (dir, dump);
+        bail!("vae-compare needs a build with both cuda and wgpu")
     }
 }

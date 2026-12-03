@@ -2276,6 +2276,8 @@ fn vae_model<B: Backend>(p: &mut Pair<'_, B>) {
     fn run<C: Backend>(be: &C, z: &[f32], x: &[f32]) -> (Vec<f32>, Vec<f32>) {
         let src = Bf16(Synthetic { seed: 7 });
         let vae = VideoVae::load(be, VaeConfig::tiny(), &src, true, true).expect("tiny vae loads");
+        // As the pipeline runs it: denormalise, then decode; encode, then
+        // normalise (the statistics go through `channel_affine`).
         let zv = Vol {
             buf: be.upload(z),
             c: 16,
@@ -2283,6 +2285,7 @@ fn vae_model<B: Backend>(p: &mut Pair<'_, B>) {
             h: 2,
             w: 2,
         };
+        vae.denormalize(be, &zv.buf, 8);
         let frames = vae.decode(be, &zv).expect("tiny vae decodes");
         let xv = Vol {
             buf: be.upload(x),
@@ -2292,6 +2295,7 @@ fn vae_model<B: Backend>(p: &mut Pair<'_, B>) {
             w: 64,
         };
         let mean = vae.encode(be, &xv).expect("tiny vae encodes");
+        vae.normalize(be, &mean.buf, mean.t * mean.h * mean.w);
         (be.download(&frames.buf), be.download(&mean.buf))
     }
     let mut r = Rng::new(98);
@@ -2299,9 +2303,9 @@ fn vae_model<B: Backend>(p: &mut Pair<'_, B>) {
     let x = bf16_all(&r.uniform(3 * 9 * 64 * 64, 1.0));
     let (gf, gm) = run(p.be, &z, &x);
     let (cf, cm) = run(&Cpu, &z, &x);
-    p.record("vae tiny decode [16, 2, 2, 2] → [3, 9, 64, 64]", gf, cf);
+    p.record("vae tiny denormalize + decode [16, 2, 2, 2] → [3, 9, 64, 64]", gf, cf);
     p.record(
-        "vae tiny encode [3, 9, 64, 64] → mean [16, 2, 2, 2]",
+        "vae tiny encode + normalize [3, 9, 64, 64] → [16, 2, 2, 2]",
         gm,
         cm,
     );

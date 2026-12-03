@@ -878,8 +878,11 @@ impl<B: Backend> VideoVae<B> {
             &tmp,
             c,
             inner,
-            &be.upload_table(scale),
-            Some(&be.upload_table(shift)),
+            // Activation buffers, not tables: `channel_affine` reads its
+            // scale and shift in the backend's activation precision (bf16
+            // on CUDA, where an f32 table read as bf16 is garbage).
+            &be.upload(scale),
+            Some(&be.upload(shift)),
             z,
         );
     }

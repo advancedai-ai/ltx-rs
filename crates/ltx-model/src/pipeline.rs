@@ -305,7 +305,17 @@ impl<B: Backend> Pipeline<B> {
         }
         let pos = self.dit.positions(be, &coords, &cfg.audio_coords(na));
 
-        // 4. Denoise.
+        // 4. Denoise. `LTX_DUMP=<file.safetensors>` (diagnostic, leaves the
+        // clip alone) writes step 0's DiT inputs and outputs and the final
+        // latents, for a reference run on the same weights.
+        let dump_path = std::env::var_os("LTX_DUMP").map(std::path::PathBuf::from);
+        let mut dump: Vec<(String, Vec<usize>, Vec<f32>)> = Vec::new();
+        if dump_path.is_some() {
+            let (cv, ca) = (be.download(&ctx.video), be.download(&ctx.audio));
+            let (dv, da) = (cv.len() / ctx.seq_len, ca.len() / ctx.seq_len);
+            dump.push(("ctx_video".into(), vec![ctx.seq_len, dv], cv[..ctx.seq_len * dv].to_vec()));
+            dump.push(("ctx_audio".into(), vec![ctx.seq_len, da], ca[..ctx.seq_len * da].to_vec()));
+        }
         let steps = req.schedule.steps();
         for i in 0..steps {
             let ts = std::time::Instant::now();
@@ -333,6 +343,13 @@ impl<B: Backend> Pipeline<B> {
                 },
             );
             let (vv, va) = (be.download(&vv), be.download(&va));
+            if dump_path.is_some() && i == 0 {
+                dump.push(("x0_video".into(), vec![n, lc], x.clone()));
+                dump.push(("x0_audio".into(), vec![na, la], xa.clone()));
+                dump.push(("v0_video".into(), vec![n, lc], vv[..n * lc].to_vec()));
+                dump.push(("v0_audio".into(), vec![na, la], va[..na * la].to_vec()));
+                dump.push(("t0_video".into(), vec![n], tv.clone()));
+            }
             // x0 = x − σ·v, blended to the clean latents on conditioned rows;
             // back to a velocity, then Euler to σ'.
             for r in 0..n {
@@ -350,6 +367,26 @@ impl<B: Backend> Pipeline<B> {
             on_step(i + 1, steps);
         }
 
+        if let Some(p) = &dump_path {
+            dump.push(("final_video".into(), vec![n, lc], x.clone()));
+            dump.push(("final_audio".into(), vec![na, la], xa.clone()));
+            let tensors: Vec<ltx_core::export::Tensor> = dump
+                .into_iter()
+                .map(|(k, sh, v)| (k, safetensors::Dtype::F32, sh, ltx_core::export::f32_bytes(&v)))
+                .collect();
+            let meta = [
+                ("latent".to_string(), format!("{lf},{lh},{lw}")),
+                ("fps".to_string(), g.fps.to_string()),
+                ("frames".to_string(), g.frames.to_string()),
+                ("width".to_string(), g.width.to_string()),
+                ("height".to_string(), g.height.to_string()),
+                ("audio_frames".to_string(), na.to_string()),
+                ("sigmas".to_string(), format!("{:?}", req.schedule.sigmas)),
+            ]
+            .into_iter()
+            .collect();
+            ltx_core::export::write(p, &tensors, meta)?;
+        }
         Ok(Denoised {
             latents: x,
             audio: xa,
