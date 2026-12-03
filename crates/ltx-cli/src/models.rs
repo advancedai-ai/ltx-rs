@@ -12,6 +12,7 @@ use ltx_model::{
     audio_vae::{AudioVae, AudioVaeConfig},
     connectors::{Connectors, ConnectorsConfig, TextContext},
     dit::{LoadOptions, LtxDit, LtxDitConfig},
+    latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig},
     pipeline::Pipeline,
     vae::{VaeConfig, VideoVae},
     vocoder::{Vocoder, VocoderConfig},
@@ -64,6 +65,8 @@ fn json(root: &Path, sub: &str) -> Result<String> {
 pub struct Loaded<B: Backend> {
     pub pipeline: Pipeline<B>,
     pub text: Text<B>,
+    /// `latent_upsampler/` (the two-stage recipe), when asked for.
+    pub upsampler: Option<LatentUpsampler<B>>,
 }
 
 pub struct LoadArgs {
@@ -73,6 +76,8 @@ pub struct LoadArgs {
     pub audio: bool,
     /// Load the VAE encoder (frame conditions, chains).
     pub encoder: bool,
+    /// Load the ×2 latent upsampler (`generate --two-stage`).
+    pub upsampler: bool,
 }
 
 pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
@@ -90,7 +95,12 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         };
         let gemma = Gemma::load(be, &s, GemmaConfig::tiny(), WeightQuant::Native, true)?;
         let connectors = Connectors::load(be, &s, ConnectorsConfig::tiny())?;
+        let upsampler = match a.upsampler {
+            true => Some(LatentUpsampler::load(be, LatentUpsamplerConfig::tiny(), &s)?),
+            false => None,
+        };
         return Ok(Loaded {
+            upsampler,
             pipeline: Pipeline {
                 dit,
                 vae,
@@ -137,10 +147,23 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     let resident = std::env::var("LTX_TEXT_RESIDENT").is_ok_and(|v| v == "1");
     let gemma = Gemma::open(be, &te, GemmaConfig::ltx25(), WeightQuant::Native, resident)?;
     let connectors = Connectors::load(be, &dir(root, "connectors")?, ConnectorsConfig::ltx25())?;
+    let upsampler = match a.upsampler {
+        true => {
+            let cfg: serde_json::Value = serde_json::from_str(&json(root, "latent_upsampler")?)
+                .context("latent_upsampler/config.json")?;
+            Some(LatentUpsampler::load(
+                be,
+                LatentUpsamplerConfig::from_json(&cfg)?,
+                &dir(root, "latent_upsampler")?,
+            )?)
+        }
+        false => None,
+    };
     let tok = root.join("tokenizer").join("tokenizer.json");
     let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
     eprintln!("all components loaded in {:.1}s", t0.elapsed().as_secs_f64());
     Ok(Loaded {
+        upsampler,
         pipeline: Pipeline {
             dit,
             vae,

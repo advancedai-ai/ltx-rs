@@ -25,13 +25,22 @@ State and invariants only; the reasoning is in `docs/design.md`.
   replace pad rows with registers and hand the DiT an all-ones mask over
   1024 rows). `pipeline` is `LTX2ConditionPipeline` with guidance off,
   matched end to end (`tests/parity_pipeline.rs`: index-0 condition, and
-  appended keyframes at strengths < 1). Not ported: guidance (CFG / STG /
-  modality), the two-stage latent upsampler, DFR, the prompt enhancer, the
-  duration head, the CRF re-compression of single-image conditions.
+  appended keyframes at strengths < 1). `latent_upsampler` (the ×2
+  spatial `LTX2LatentUpsamplerModel`) and `Pipeline::generate_two_stage`
+  (the card's two-stage recipe as strobe's `two_stage` arm composes
+  `LTX2Pipeline` + `LTX2LatentUpsamplePipeline`: half canvas, upsample of
+  the denormalised latents, video and carried audio re-noised to the
+  STAGE_2 tail's first sigma; unconditioned only) are matched too
+  (`tests/parity_upsampler.rs`, `tests/parity_two_stage.rs`); CLI `ltx
+  generate --two-stage`. Not ported: guidance (CFG / STG / modality), the
+  rational resampler / temporal upsampler, AdaIN / tone map (off by
+  default), DFR, the prompt enhancer, the duration head, the CRF
+  re-compression of single-image conditions.
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
-  `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), and attention for
-  head dims 128–512 (`fw_attn_wide`, Gemma). Fresh audio noise is NOT
+  `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`
+  (latent upsampler), and attention for head dims 128–512
+  (`fw_attn_wide`, Gemma). Fresh audio noise is NOT
   scaled by σ₀ (diffusers' `prepare_audio_latents`); video noise is.
 - CLI: `ltx check | plan | generate | chain`; `--synthetic` runs the tiny
   configs on synthetic weights through the whole path

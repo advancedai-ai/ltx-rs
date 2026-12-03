@@ -1,6 +1,7 @@
 //! The whole path through the binary on the tiny synthetic stack (CPU):
 //! prompt → Gemma → connectors → DiT → VAE + audio VAE + vocoder, and
-//! strobe's chain with its stitched soundtrack.
+//! strobe's chain with its stitched soundtrack, and the two-stage recipe
+//! through the tiny latent upsampler.
 
 use std::process::Command;
 
@@ -29,6 +30,17 @@ fn generate_and_chain_on_the_synthetic_stack() {
     std::fs::create_dir_all(&dir).unwrap();
     ltx(&["generate", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--out", "one"], &dir);
     assert_eq!(y4m_frames(&dir.join("one.y4m")), 17);
+    // The two-stage recipe with the tiny latent upsampler: 64×64 → 128×128.
+    ltx(
+        &["generate", "--synthetic", "--backend", "cpu", "--two-stage", "--prompt", "a fox", "--out", "two"],
+        &dir,
+    );
+    assert_eq!(y4m_frames(&dir.join("two.y4m")), 17);
+    let head = std::fs::read(dir.join("two.y4m")).unwrap();
+    let head = String::from_utf8_lossy(&head[..64]);
+    assert!(head.contains(" W128 H128 "), "{head}");
+    // The same soundtrack length as the one-stage clip (the vocoder's raw output).
+    assert_eq!(wav_samples(&dir.join("two.wav")), wav_samples(&dir.join("one.wav")));
     ltx(
         &[
             "chain", "--synthetic", "--backend", "cpu", "--frames", "25", "--clips", "3", "--prompt", "a fox",
