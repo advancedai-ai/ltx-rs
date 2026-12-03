@@ -7,13 +7,14 @@ use anyhow::{Context, Result, bail};
 use ltx_core::{
     Backend,
     chain::{ChainConfig, ChainStats, Clip, ClipModel, Clock, Frames, run_chain},
-    plan::Geometry,
+    plan::{Condition, ConditionPlan, Geometry},
     quant::WeightQuant,
+    schedule::{FULL_STEPS, Schedule},
     stitch::{Audio, ClipAudioStitcher},
 };
 use ltx_model::{
     connectors::TextContext,
-    pipeline::{FrameCondition, Request, Timings},
+    pipeline::{DEFAULT_NEGATIVE_PROMPT, FrameCondition, Guidance, GuidanceScales, Request, Timings},
 };
 use std::path::{Path, PathBuf};
 
@@ -43,8 +44,57 @@ pub struct RunArgs {
     pub frames: Option<usize>,
     #[arg(long, default_value_t = 24.0)]
     pub fps: f32,
-    #[arg(long, default_value = "distilled")]
-    pub sigmas: String,
+    /// The distilled recipe's ladder: distilled | stage2 | N (unshifted
+    /// linspace) | full | full:N (the full recipe's shifted ladder).
+    /// Default: distilled, or the full recipe's `--steps` ladder.
+    #[arg(long)]
+    pub sigmas: Option<String>,
+    /// distilled (unguided, the 8 distilled sigmas) or full (the full / SFT
+    /// transformer: shifted `--steps` ladder and diffusers' guidance
+    /// defaults). auto: full when `--transformer-dir` ends in
+    /// `transformer_full`, else distilled.
+    #[arg(long, value_enum, default_value = "auto")]
+    pub recipe: Recipe,
+    /// The DiT directory to load instead of `<model-dir>/transformer`
+    /// (`<model-dir>/transformer_full` for the full model).
+    #[arg(long)]
+    pub transformer_dir: Option<PathBuf>,
+    /// Steps of the full recipe's ladder (diffusers' `num_inference_steps`,
+    /// default 30).
+    #[arg(long)]
+    pub steps: Option<usize>,
+    /// The CFG pass's prompt (default: diffusers' `DEFAULT_NEGATIVE_PROMPT`,
+    /// as the model card's full recipe passes it).
+    #[arg(long)]
+    pub negative_prompt: Option<String>,
+    /// CFG scale (full default 3; CFG runs when it or the audio one is > 1).
+    #[arg(long)]
+    pub guidance_scale: Option<f32>,
+    /// Audio CFG scale (full default 7).
+    #[arg(long)]
+    pub audio_guidance_scale: Option<f32>,
+    /// STG scale (full default 1; STG runs when it or the audio one is > 0).
+    #[arg(long)]
+    pub stg_scale: Option<f32>,
+    /// Audio STG scale (full default 1).
+    #[arg(long)]
+    pub audio_stg_scale: Option<f32>,
+    /// STG blocks, comma-separated (full default 28).
+    #[arg(long, value_delimiter = ',')]
+    pub stg_blocks: Option<Vec<usize>>,
+    /// Modality-isolation scale (full default 3; runs when it or the audio
+    /// one is > 1).
+    #[arg(long)]
+    pub modality_scale: Option<f32>,
+    /// Audio modality-isolation scale (full default 3).
+    #[arg(long)]
+    pub audio_modality_scale: Option<f32>,
+    /// Guidance rescale (full default 0.7).
+    #[arg(long)]
+    pub guidance_rescale: Option<f32>,
+    /// Audio guidance rescale (full default 0.7).
+    #[arg(long)]
+    pub audio_guidance_rescale: Option<f32>,
     #[arg(long, default_value_t = 42)]
     pub seed: u64,
     /// Video only.
@@ -55,7 +105,97 @@ pub struct RunArgs {
     pub out: PathBuf,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum, PartialEq, Debug)]
+pub enum Recipe {
+    Auto,
+    Distilled,
+    Full,
+}
+
 impl RunArgs {
+    /// The full (SFT) transformer's recipe?
+    fn full(&self) -> bool {
+        match self.recipe {
+            Recipe::Full => true,
+            Recipe::Distilled => false,
+            Recipe::Auto => self
+                .transformer_dir
+                .as_deref()
+                .and_then(|d| d.components().next_back())
+                .is_some_and(|c| c.as_os_str() == "transformer_full"),
+        }
+    }
+
+    /// The ladder for `tokens` packed video tokens (keyframes included).
+    fn schedule(&self, tokens: usize) -> Result<Schedule> {
+        if let Some(s) = &self.sigmas {
+            if self.steps.is_some() {
+                bail!("--steps and --sigmas both set the ladder: give one");
+            }
+            return parse_sigmas(s, tokens);
+        }
+        if self.full() {
+            Ok(Schedule::full(self.steps.unwrap_or(FULL_STEPS), tokens)?)
+        } else if let Some(n) = self.steps {
+            bail!("--steps {n} is the full recipe's ladder (--recipe full); the distilled one takes --sigmas")
+        } else {
+            parse_sigmas("distilled", tokens)
+        }
+    }
+
+    /// The recipe's guidance with the flags applied. The full recipe's STG
+    /// block 28 falls back to the last block of a smaller DiT (the tiny
+    /// synthetic one).
+    fn scales(&self, layers: usize) -> GuidanceScales {
+        let mut g = if self.full() { GuidanceScales::full() } else { GuidanceScales::off() };
+        let set = |v: &mut f32, o: Option<f32>| {
+            if let Some(x) = o {
+                *v = x
+            }
+        };
+        set(&mut g.cfg, self.guidance_scale);
+        set(&mut g.audio_cfg, self.audio_guidance_scale);
+        set(&mut g.stg, self.stg_scale);
+        set(&mut g.audio_stg, self.audio_stg_scale);
+        set(&mut g.modality, self.modality_scale);
+        set(&mut g.audio_modality, self.audio_modality_scale);
+        set(&mut g.rescale, self.guidance_rescale);
+        set(&mut g.audio_rescale, self.audio_guidance_rescale);
+        match &self.stg_blocks {
+            Some(b) => g.stg_blocks = b.clone(),
+            None => {
+                if g.stg_blocks.iter().any(|&b| b >= layers) {
+                    g.stg_blocks = vec![layers - 1];
+                }
+            }
+        }
+        g
+    }
+
+    /// Scales, the negative prompt's context (encoded when CFG is on) and a
+    /// one-line summary.
+    fn guidance<B: Backend>(&self, be: &B, m: &Loaded<B>) -> Result<(GuidanceScales, Option<TextContext<B>>)> {
+        let g = self.scales(m.pipeline.dit.cfg.layers);
+        if !g.active() {
+            eprintln!("guidance off");
+            return Ok((g, None));
+        }
+        if let Some(b) = g.stg_blocks.iter().find(|&&b| b >= m.pipeline.dit.cfg.layers) {
+            bail!("STG block {b} of a {}-block DiT", m.pipeline.dit.cfg.layers);
+        }
+        eprintln!(
+            "guidance: CFG {}/{}, STG {}/{} at {:?}, modality {}/{}, rescale {}/{} (video/audio)",
+            g.cfg, g.audio_cfg, g.stg, g.audio_stg, g.stg_blocks, g.modality, g.audio_modality, g.rescale, g.audio_rescale
+        );
+        let neg = if g.do_cfg() {
+            let p = self.negative_prompt.as_deref().unwrap_or(DEFAULT_NEGATIVE_PROMPT);
+            Some(m.text.encode(be, p).context("negative prompt")?)
+        } else {
+            None
+        };
+        Ok((g, neg))
+    }
+
     /// The recipe's 832×480×121, or a canvas the tiny VAE can hold.
     fn geometry(&self) -> Result<Geometry> {
         let (w, h, f) = if self.synthetic { (64, 64, 17) } else { (832, 480, 121) };
@@ -80,6 +220,7 @@ impl RunArgs {
                 quant,
                 audio: !self.no_audio,
                 encoder,
+                transformer_dir: self.transformer_dir.clone(),
             },
         )
     }
@@ -101,6 +242,20 @@ fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, r
         eprintln!("wrote {} ({:.2} s at {rate} Hz)", w.display(), a.samples() as f64 / rate as f64);
     }
     Ok(())
+}
+
+/// Packed video tokens of a request (appended keyframes included): the full
+/// ladder's shift depends on them.
+fn tokens(g: &Geometry, conditions: &[FrameCondition]) -> Result<usize> {
+    let c: Vec<Condition> = conditions
+        .iter()
+        .map(|c| Condition {
+            frames: c.frames.t,
+            index: c.index,
+            strength: c.strength,
+        })
+        .collect();
+    Ok(ConditionPlan::new(g, &c)?.tokens())
 }
 
 fn report(t: &Timings) {
@@ -129,18 +284,24 @@ pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isi
         }
         None => vec![],
     };
+    let tokens = tokens(&g, &conditions)?;
+    let schedule = a.schedule(tokens)?;
     let m = a.load(be, !conditions.is_empty())?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
-    eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
+    let (scales, neg) = a.guidance(be, &m)?;
+    eprintln!("prompt encoded in {:.2}s; {} steps", t0.elapsed().as_secs_f64(), schedule.steps());
     let req = Request {
         geometry: g,
-        schedule: parse_sigmas(&a.sigmas)?,
+        schedule,
         seed: a.seed,
         conditions,
         audio: !a.no_audio,
         noise: None,
-        guidance: None,
+        guidance: Some(Guidance {
+            scales,
+            negative: neg.as_ref(),
+        }),
     };
     let mut t = Timings::default();
     let out = m.pipeline.generate(be, &ctx, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
@@ -158,6 +319,9 @@ struct PipelineClips<'a, B: Backend> {
     overlap: usize,
     cache: Vec<(String, TextContext<B>)>,
     sample_rate: usize,
+    schedule: Schedule,
+    scales: GuidanceScales,
+    negative: Option<TextContext<B>>,
 }
 
 impl<B: Backend> ClipModel for PipelineClips<'_, B> {
@@ -173,7 +337,7 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
         let ctx = &self.cache.iter().find(|(p, _)| p == prompt).expect("cached").1;
         let req = Request {
             geometry: self.g,
-            schedule: parse_sigmas(&self.a.sigmas).map_err(|e| ltx_core::Error::Msg(format!("{e:#}")))?,
+            schedule: self.schedule.clone(),
             // strobe: LTX25_SEED + clip index.
             seed: self.a.seed + clip as u64,
             conditions: cond
@@ -186,7 +350,10 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
                 .collect(),
             audio: !self.a.no_audio,
             noise: None,
-            guidance: None,
+            guidance: Some(Guidance {
+                scales: self.scales.clone(),
+                negative: self.negative.as_ref(),
+            }),
         };
         debug_assert!(cond.is_none_or(|f| f.t == self.overlap));
         let mut t = Timings::default();
@@ -222,7 +389,10 @@ pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next
             g.frames
         );
     }
+    // Continuations condition at index 0: no appended tokens.
+    let schedule = a.schedule(g.video_tokens())?;
     let m = a.load(be, true)?;
+    let (scales, negative) = a.guidance(be, &m)?;
     let mut model = PipelineClips {
         be,
         m: &m,
@@ -231,6 +401,9 @@ pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next
         overlap,
         cache: vec![],
         sample_rate: 0,
+        schedule,
+        scales,
+        negative,
     };
     let fps = g.fps.round() as usize;
     let sr = if a.synthetic { 48_000 } else { ltx_core::plan::AUDIO_SAMPLE_RATE };

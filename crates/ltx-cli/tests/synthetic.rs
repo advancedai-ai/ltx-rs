@@ -41,3 +41,26 @@ fn generate_and_chain_on_the_synthetic_stack() {
     assert_eq!(wav_samples(&dir.join("chain.wav")), 57 * 2000);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The full transformer's recipe (shifted `--steps` ladder, CFG against the
+/// default negative prompt, STG at the tiny DiT's last block, modality
+/// isolation, rescale) through `generate` and a two-clip `chain`.
+#[test]
+fn guided_full_recipe_on_the_synthetic_stack() {
+    let dir = std::env::temp_dir().join(format!("ltx-cli-synth-full-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    ltx(
+        &["generate", "--synthetic", "--backend", "cpu", "--recipe", "full", "--steps", "3", "--prompt", "a fox", "--out", "full"],
+        &dir,
+    );
+    assert_eq!(y4m_frames(&dir.join("full.y4m")), 17);
+    ltx(
+        &[
+            "chain", "--synthetic", "--backend", "cpu", "--recipe", "full", "--steps", "2", "--frames", "25", "--clips",
+            "2", "--prompt", "a fox", "--negative-prompt", "", "--stg-blocks", "0,1", "--out", "chain",
+        ],
+        &dir,
+    );
+    assert_eq!(y4m_frames(&dir.join("chain.y4m")), 41);
+    let _ = std::fs::remove_dir_all(&dir);
+}
