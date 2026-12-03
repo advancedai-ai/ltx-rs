@@ -12,6 +12,7 @@
 
 use crate::audio_vae::AudioVae;
 use crate::connectors::TextContext;
+use crate::latent_upsampler::LatentUpsampler;
 use crate::dit::{DitInputs, LtxDit};
 use crate::vae::{VideoVae, Vol};
 use crate::vocoder::Vocoder;
@@ -72,6 +73,28 @@ pub struct Timings {
     pub steps_s: Vec<f64>,
     pub decode_s: f64,
     pub audio_s: f64,
+    /// The two-stage recipe's latent upsample (0 for one stage).
+    pub upsample_s: f64,
+}
+
+/// The second stage of the two-stage recipe ([`Pipeline::generate_two_stage`]).
+pub struct Stage2 {
+    /// The sigma tail run at the full canvas (the model card's
+    /// [`ltx_core::schedule::STAGE_2`]); its first sigma is the noise scale
+    /// of the re-noised upsampled latents and of the carried audio.
+    pub schedule: Schedule,
+    /// Replaces the [`Rng`] draws of the re-noising, as [`Request::noise`]:
+    /// packed video `[tokens, in_channels]` at the full canvas and packed
+    /// audio `[audio_frames, audio_in_channels]`.
+    pub noise: Option<(Vec<f32>, Vec<f32>)>,
+}
+
+/// A stage's starting point other than noise: normalised packed latents
+/// re-noised as `ns·noise + (1 − ns)·latents` (`_create_noised_state`).
+struct Init<'a> {
+    video: &'a [f32],
+    audio: &'a [f32],
+    noise_scale: f32,
 }
 
 pub struct Pipeline<B: Backend> {
@@ -172,6 +195,19 @@ pub fn to_frames(x: &[f32], f: usize, h: usize, w: usize) -> Frames {
     Frames::new(f, h, w, data)
 }
 
+/// The stage-1 canvas of the two-stage recipe: half the width and height,
+/// which must stay multiples of 32 (`LTX2LatentUpsamplePipeline.check_inputs`
+/// and the VAE's compression), so the final canvas is a multiple of 64.
+pub fn two_stage_half(g: &Geometry) -> Result<Geometry> {
+    if g.width % 64 != 0 || g.height % 64 != 0 {
+        return Err(Error::Geometry(format!(
+            "{}x{}: the two-stage recipe runs stage 1 at half the canvas, so width and height must be multiples of 64",
+            g.width, g.height
+        )));
+    }
+    Geometry::new(g.width / 2, g.height / 2, g.frames, g.fps)
+}
+
 impl<B: Backend> Pipeline<B> {
     /// One clip. `on_step(i, n)` is called after each denoising step.
     pub fn generate(
@@ -183,24 +219,7 @@ impl<B: Backend> Pipeline<B> {
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Output> {
         let d = self.denoise(be, ctx, req, timings, on_step)?;
-        let td = std::time::Instant::now();
-        let px = self.decode_video(be, &d)?;
-        let frames = to_frames(&be.download(&px.buf), px.t, px.h, px.w);
-        timings.decode_s = td.elapsed().as_secs_f64();
-        let ta = std::time::Instant::now();
-        let (audio, sample_rate) = match req.audio {
-            true => match self.decode_audio(be, &d) {
-                Some((a, r)) => (Some(a), r),
-                None => (None, 0),
-            },
-            false => (None, 0),
-        };
-        timings.audio_s = ta.elapsed().as_secs_f64();
-        Ok(Output {
-            frames,
-            audio,
-            sample_rate,
-        })
+        self.finish(be, &d, req.audio, timings)
     }
 
     /// Conditions, initial state and the denoising loop (`prepare_latents`
@@ -213,7 +232,25 @@ impl<B: Backend> Pipeline<B> {
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Denoised> {
+        let mut rng = Rng::new(req.seed);
+        self.denoise_from(be, ctx, req, &mut rng, None, timings, on_step)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn denoise_from(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        req: &Request,
+        rng: &mut Rng,
+        init: Option<&Init<'_>>,
+        timings: &mut Timings,
+        on_step: &mut dyn FnMut(usize, usize),
+    ) -> Result<Denoised> {
         let g = &req.geometry;
+        if init.is_some() && !req.conditions.is_empty() {
+            return Err(Error::Config("frame conditions with supplied latents are not ported".into()));
+        }
         let cfg = &self.dit.cfg;
         let lc = cfg.in_channels;
         if self.vae.cfg.latent_channels != lc {
@@ -274,7 +311,6 @@ impl<B: Backend> Pipeline<B> {
         timings.encode_s = t0.elapsed().as_secs_f64();
 
         // 2. Initial state: `noise·(1 − m)·σ0 + clean·(1 − (1 − m)·σ0)`.
-        let mut rng = Rng::new(req.seed);
         let sigma0 = req.schedule.sigmas[0];
         let (noise, audio_noise) = match &req.noise {
             Some((v, a)) => {
@@ -285,18 +321,31 @@ impl<B: Backend> Pipeline<B> {
             }
             None => (rng.normal(n * lc), rng.normal(g.audio_frames() * cfg.audio_in_channels)),
         };
-        let mut x: Vec<f32> = (0..n * lc)
-            .map(|i| {
-                let s = (1.0 - plan.mask[i / lc]) * sigma0;
-                noise[i] * s + clean[i] * (1.0 - s)
-            })
-            .collect();
         let na = g.audio_frames();
         let la = cfg.audio_in_channels;
-        // The audio starts from the raw draw, not scaled by σ0: diffusers'
-        // `prepare_audio_latents` applies `noise_scale` only to supplied
-        // audio latents (`_create_noised_state`), never to fresh noise.
-        let mut xa = audio_noise;
+        let (mut x, mut xa): (Vec<f32>, Vec<f32>) = match init {
+            None => (
+                (0..n * lc)
+                    .map(|i| {
+                        let s = (1.0 - plan.mask[i / lc]) * sigma0;
+                        noise[i] * s + clean[i] * (1.0 - s)
+                    })
+                    .collect(),
+                // The audio starts from the raw draw, not scaled by σ0:
+                // diffusers' `prepare_audio_latents` applies `noise_scale`
+                // only to supplied audio latents (`_create_noised_state`),
+                // never to fresh noise.
+                audio_noise,
+            ),
+            Some(it) => {
+                if it.video.len() != n * lc || it.audio.len() != na * la {
+                    return Err(Error::Config("supplied latents have the wrong shape".into()));
+                }
+                let ns = it.noise_scale;
+                let mix = |z: &[f32], l: &[f32]| -> Vec<f32> { z.iter().zip(l).map(|(z, l)| ns * z + (1.0 - ns) * l).collect() };
+                (mix(&noise, it.video), mix(&audio_noise, it.audio))
+            }
+        };
 
         // 3. Positions: the base grid, then any keyframe tokens.
         let mut coords = cfg.video_coords(lf, lh, lw, g.fps);
@@ -356,6 +405,137 @@ impl<B: Backend> Pipeline<B> {
             latent: (lf, lh, lw),
             base_tokens: plan.base_tokens,
             audio_frames: na,
+        })
+    }
+
+    /// The model card's two-stage recipe as strobe runs it (`ltx25_eval.py`
+    /// arm `two_stage`): stage 1 at half the canvas (`req.geometry` is the
+    /// final one; both halves stay multiples of 32) with `req.schedule`,
+    /// the latents denormalised, upsampled ×2 by `up` (no AdaIN, no tone
+    /// map: `LTX2LatentUpsamplePipeline`'s defaults) and normalised again,
+    /// then stage 2 at the full canvas from those latents and stage 1's
+    /// audio latents, both re-noised to `stage2.schedule`'s first sigma
+    /// (`noise_scale = sigmas[0]`) and denoised again. Unconditioned only.
+    /// One [`Rng`] (seeded with `req.seed`) serves both stages in the
+    /// reference's draw order: stage 1 video, audio; stage 2 video, audio.
+    pub fn denoise_two_stage(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        up: &LatentUpsampler<B>,
+        req: &Request,
+        stage2: &Stage2,
+        timings: &mut Timings,
+        on_step: &mut dyn FnMut(usize, usize),
+    ) -> Result<Denoised> {
+        let g = &req.geometry;
+        let half = two_stage_half(g)?;
+        if !req.conditions.is_empty() {
+            return Err(Error::Config("the two-stage recipe takes no frame conditions here".into()));
+        }
+        let lc = self.dit.cfg.in_channels;
+        if up.cfg.in_channels != lc {
+            return Err(Error::Config(format!(
+                "latent upsampler has {} channels, the DiT {lc}",
+                up.cfg.in_channels
+            )));
+        }
+        let total = req.schedule.steps() + stage2.schedule.steps();
+        let mut rng = Rng::new(req.seed);
+        let r1 = Request {
+            geometry: half,
+            schedule: req.schedule.clone(),
+            seed: req.seed,
+            conditions: Vec::new(),
+            audio: req.audio,
+            noise: req.noise.clone(),
+        };
+        let d1 = self.denoise_from(be, ctx, &r1, &mut rng, None, timings, &mut |i, _| on_step(i, total))?;
+
+        let tu = std::time::Instant::now();
+        let video = self.upsample_latents(be, up, &d1)?;
+        timings.upsample_s = tu.elapsed().as_secs_f64();
+
+        let s1 = req.schedule.steps();
+        let r2 = Request {
+            geometry: *g,
+            schedule: stage2.schedule.clone(),
+            seed: req.seed,
+            conditions: Vec::new(),
+            audio: req.audio,
+            noise: stage2.noise.clone(),
+        };
+        // Stage 1's audio latents go through `_denormalize_audio_latents`
+        // (output_type "latent") and `_normalize_audio_latents` (stage 2's
+        // `prepare_audio_latents`) with the same statistics: carried as is.
+        let init = Init {
+            video: &video,
+            audio: &d1.audio,
+            noise_scale: stage2.schedule.sigmas[0],
+        };
+        self.denoise_from(be, ctx, &r2, &mut rng, Some(&init), timings, &mut |i, _| on_step(s1 + i, total))
+    }
+
+    /// Stage 1's normalised packed latents → denormalised `[c, F, H, W]` →
+    /// the upsampler → normalised packed `[F·2H·2W, c]`.
+    pub fn upsample_latents(&self, be: &B, up: &LatentUpsampler<B>, d: &Denoised) -> Result<Vec<f32>> {
+        let lc = self.dit.cfg.in_channels;
+        let (lf, lh, lw) = d.latent;
+        let rows = be.upload(&d.latents[..d.base_tokens * lc]);
+        let z = be.alloc(lc * d.base_tokens);
+        be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
+        self.vae.denormalize(be, &z, d.base_tokens);
+        let y = up.forward(
+            be,
+            &Vol {
+                buf: z,
+                c: lc,
+                t: lf,
+                h: lh,
+                w: lw,
+            },
+        )?;
+        let inner = y.t * y.h * y.w;
+        self.vae.normalize(be, &y.buf, inner);
+        let packed = be.alloc(inner * lc);
+        be.patchify(&y.buf, lc, y.t, y.h, y.w, (1, 1, 1), &packed, 0);
+        Ok(be.download(&packed)[..inner * lc].to_vec())
+    }
+
+    /// [`Pipeline::denoise_two_stage`], then the decodes at the full canvas.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_two_stage(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        up: &LatentUpsampler<B>,
+        req: &Request,
+        stage2: &Stage2,
+        timings: &mut Timings,
+        on_step: &mut dyn FnMut(usize, usize),
+    ) -> Result<Output> {
+        let d = self.denoise_two_stage(be, ctx, up, req, stage2, timings, on_step)?;
+        self.finish(be, &d, req.audio, timings)
+    }
+
+    fn finish(&self, be: &B, d: &Denoised, audio: bool, timings: &mut Timings) -> Result<Output> {
+        let td = std::time::Instant::now();
+        let px = self.decode_video(be, d)?;
+        let frames = to_frames(&be.download(&px.buf), px.t, px.h, px.w);
+        timings.decode_s = td.elapsed().as_secs_f64();
+        let ta = std::time::Instant::now();
+        let (audio, sample_rate) = match audio {
+            true => match self.decode_audio(be, d) {
+                Some((a, r)) => (Some(a), r),
+                None => (None, 0),
+            },
+            false => (None, 0),
+        };
+        timings.audio_s = ta.elapsed().as_secs_f64();
+        Ok(Output {
+            frames,
+            audio,
+            sample_rate,
         })
     }
 
