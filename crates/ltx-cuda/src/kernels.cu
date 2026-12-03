@@ -3437,25 +3437,47 @@ extern "C" __global__ void fw_add_act(u64 x_, u64 r_, long n, int act) {
 extern "C" __global__ void fw_ltx_im2col3d(u64 x_, u64 col_, long kk, long mc, long m0, int t, int h, int w,
                                            int kt, int kh, int kw, int st, int sh, int sw,
                                            int pt0, int ph0, int pw0, int reflect, int oh, int ow) {
-    // One row k of col per blockIdx.y (the tap decoded once per block);
-    // threads walk the chunk's voxels with 32-bit index math.
+    // One row k of col per blockIdx.y (the tap decoded once per block). Each
+    // thread fills 8 consecutive voxels: one index decode, then (to, oy, ox)
+    // advance by counting, and one 16-byte store when the row is aligned
+    // (mc % 8 == 0). Element-per-thread with 2-byte stores ran at ~170 GB/s.
     const unsigned short* x = (const unsigned short*)x_;
     const int k = blockIdx.y;
     const int dx = k % kw, dy = (k / kw) % kh, dt = (k / (kw * kh)) % kt, ci = k / (kw * kh * kt);
     const unsigned short* xc = x + (long)ci * t * h * w;
     unsigned short* row = (unsigned short*)col_ + (long)k * mc;
     const int ohw = oh * ow, mcn = (int)mc, base = (int)m0;
-    for (int m = blockIdx.x * blockDim.x + threadIdx.x; m < mcn; m += gridDim.x * blockDim.x) {
+    const bool vec = (mcn & 7) == 0;
+    for (int m = (blockIdx.x * blockDim.x + threadIdx.x) * 8; m < mcn; m += gridDim.x * blockDim.x * 8) {
         const int gm = base + m;
-        const int to = gm / ohw, r = gm - to * ohw, oy = r / ow, ox = r - oy * ow;
-        unsigned short v = 0;
-        const int ti = to * st + dt - pt0;
-        if (ti >= 0 && ti < t) {
-            const int yi = pad_index(oy * sh + dy - ph0, h, reflect);
-            const int xi = pad_index(ox * sw + dx - pw0, w, reflect);
-            if (yi >= 0 && xi >= 0) v = xc[((long)ti * h + yi) * w + xi];
+        int to = gm / ohw, r = gm - to * ohw, oy = r / ow, ox = r - oy * ow;
+        unsigned short v[8];
+        #pragma unroll
+        for (int j = 0; j < 8; ++j) {
+            unsigned short e = 0;
+            if (m + j < mcn) {
+                const int ti = to * st + dt - pt0;
+                if (ti >= 0 && ti < t) {
+                    const int yi = pad_index(oy * sh + dy - ph0, h, reflect);
+                    const int xi = pad_index(ox * sw + dx - pw0, w, reflect);
+                    if (yi >= 0 && xi >= 0) e = xc[((long)ti * h + yi) * w + xi];
+                }
+            }
+            v[j] = e;
+            if (++ox == ow) { ox = 0; if (++oy == oh) { oy = 0; ++to; } }
         }
-        row[m] = v;
+        if (vec) {
+            uint4 q;
+            q.x = v[0] | ((unsigned)v[1] << 16);
+            q.y = v[2] | ((unsigned)v[3] << 16);
+            q.z = v[4] | ((unsigned)v[5] << 16);
+            q.w = v[6] | ((unsigned)v[7] << 16);
+            *(uint4*)(row + m) = q;
+        } else {
+            #pragma unroll
+            for (int j = 0; j < 8; ++j)
+                if (m + j < mcn) row[m + j] = v[j];
+        }
     }
 }
 

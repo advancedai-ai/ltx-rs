@@ -4365,12 +4365,13 @@ impl Backend for Cuda {
             // Chunks small enough for the column block to stay in L2 (128 MB
             // on an RTX PRO 6000) between im2col and the GEMM; a 512 MB chunk
             // made im2col DRAM-bound (68 % of the decode).
-            let mc_max = ((self.conv_chunk_elems) / kk).max(2048).min(plane);
+            // A multiple of 8: every chunk but the last stores 16-byte rows.
+            let mc_max = ((self.conv_chunk_elems / kk).max(2048).min(plane) + 7) / 8 * 8;
             let xp = self.ptr(x);
             let im2col = |cp: u64, m0: usize, mc: usize| {
                 self.launch(
                     &self.f.ltx_im2col3d,
-                    (mc.div_ceil(256).min(1024) as u32, kk as u32, 1),
+                    (mc.div_ceil(8 * 256).min(1024) as u32, kk as u32, 1),
                     (256, 1, 1),
                     &[
                         Arg::P(xp),
