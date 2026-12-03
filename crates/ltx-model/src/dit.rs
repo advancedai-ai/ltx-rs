@@ -522,11 +522,6 @@ pub fn manifest(cfg: &LtxDitConfig) -> Manifest {
 }
 
 /// Load options.
-fn attn8_cross() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LTX_ATTN8_CROSS").is_ok_and(|v| v == "1"))
-}
-
 /// 8-bit attention for the video self-attention (opt-in; h3-rs's kernels):
 /// INT8 Q·Kᵀ (SageAttention's recipe), optionally FP8 P·V as well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1002,8 +997,9 @@ impl<B: Backend> LtxDit<B> {
         // call large enough for the 8-bit kernels to matter.
         match self.attn8 {
             Attn8::Off => be.attention(&ws.tq, &ws.tk, &ws.qn, h, h, nq, nk, hd, false, &ws.kn),
-            // `LTX_ATTN8_CROSS=1` (measurement): the text cross-attention too.
-            _ if (nq != nk || nq < 1024) && !(nq >= 1024 && nk >= 512 && attn8_cross()) => {
+            // The text cross-attention in 8 bits measured no gain (4.28 vs
+            // 4.24 s denoise on an RTX PRO 6000, 2026-12-03).
+            _ if nq != nk || nq < 1024 => {
                 be.attention(&ws.tq, &ws.tk, &ws.qn, h, h, nq, nk, hd, false, &ws.kn)
             }
             a => be.attention_qk8(
