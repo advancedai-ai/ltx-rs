@@ -230,7 +230,7 @@ impl<B: Backend> Layer<B> {
 
 /// Rotary tables `[n, head_dim/2]` (rotate-half over the whole head) for
 /// positions `pos0..pos0 + n`.
-fn rope_tables(
+pub(crate) fn rope_tables(
     n: usize,
     pos0: usize,
     hd: usize,
