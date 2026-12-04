@@ -56,3 +56,22 @@ WebGPU has no element off by more than 10 %, the same as the mma kernel.
 - **Single clip:** 6.29 s of generation for 5.04 s of video, an RTF of 1.25.
 - **Chain:** strobe's chain, 4 clips with 9-frame overlap in the fast configuration (`fast-chain-4-clips.jpg`), reaches a steady RTF of 1.43. Each continuation takes 0.24 s condition encode + 4.2 s denoise + 1.9 s decode + 0.15 s audio for 4.67 s of new video.
 - **Drift:** the subject is kept across 19 s; the framing tightens and the seed heads grow, the same chain drift strobe measured on H200.
+
+## Round 2 (pod `vi151w8a0cq4tj`, same card class, driver and power limit)
+
+| change | before → after |
+|---|---|
+| im2col3d: 8 voxels per thread, one index decode, 16-byte stores (it ran at ~170 GB/s, compute-bound, not DRAM-bound) | VAE decode 1.786 → 0.967 s (`vae-bench`, 2 repeats; the old mma kernel 1.991 s); full-size decode vs WebGPU still no element off by 10 % |
+| `--attn8` on the text cross-attention too (6240 × 1024) | no gain: denoise 4.24 → 4.28 s; dropped |
+
+`ltx check --backend cuda`: 198 / 198.
+
+| | denoise | decode | audio | total generation |
+|---|---|---|---|---|
+| bf16 | 5.86 s | 1.07 s | 0.15 s | 7.08 s |
+| `--weights mxfp8 --attn8 pv8` | 4.24 s | 1.08 s | 0.15 s | **5.47 s** for 5.04 s of video (RTF 1.09) |
+
+- **Fast 4-clip chain:** steady RTF **1.24** (from 1.43). Each continuation takes 0.18 s condition encode + 4.2 s denoise + 1.08 s decode + 0.15 s audio.
+- **Where the clip's time goes now:** denoise is 78% of it. The DiT step is GEMM-bound at 563 TFLOP/s in MXFP8.
+- **Remaining levers:** fusing the ~1.2 s of small per-layer ops (norms, head splits, gates, activation quantisation), or a 4-bit path.
+- **QKV fusion is not worth it yet:** it would save only about 50 ms of activation quantisation per clip, and it needs a strided RMSNorm op.

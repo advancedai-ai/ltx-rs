@@ -997,6 +997,8 @@ impl<B: Backend> LtxDit<B> {
         // call large enough for the 8-bit kernels to matter.
         match self.attn8 {
             Attn8::Off => be.attention(&ws.tq, &ws.tk, &ws.qn, h, h, nq, nk, hd, false, &ws.kn),
+            // The text cross-attention in 8 bits measured no gain (4.28 vs
+            // 4.24 s denoise on an RTX PRO 6000, 2026-12-03).
             _ if nq != nk || nq < 1024 => {
                 be.attention(&ws.tq, &ws.tk, &ws.qn, h, h, nq, nk, hd, false, &ws.kn)
             }
