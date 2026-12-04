@@ -141,3 +141,31 @@ fn enhance_prompt_on_the_synthetic_stack() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("vision tower"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `ltx dfr`: stage 1 at 64×64 with keyframe slots, stage 2 at 128×128, one
+/// temporal round on the interpolating stub (41 → 81 frames at 48 fps) and
+/// the tiled epilogue at 256×256; rounds without the stub are refused.
+#[test]
+fn dfr_on_the_synthetic_stack() {
+    let dir = std::env::temp_dir().join(format!("ltx-cli-synth-dfr-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    ltx(
+        &[
+            "dfr", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--rounds", "1", "--temporal-stub",
+            "--epilogue", "--out", "dfr",
+        ],
+        &dir,
+    );
+    assert_eq!(y4m_frames(&dir.join("dfr.y4m")), 81);
+    let head = std::fs::read(dir.join("dfr.y4m")).unwrap();
+    let head = String::from_utf8_lossy(&head[..64]);
+    assert!(head.contains(" W256 H256 F48:1 "), "{head}");
+    let out = Command::new(env!("CARGO_BIN_EXE_ltx"))
+        .args(["dfr", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--rounds", "1"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("temporal latent upsampler"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

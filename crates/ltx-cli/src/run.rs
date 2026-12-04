@@ -319,7 +319,7 @@ impl RunArgs {
         self.load_with(be, encoder, false)
     }
 
-    fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
+    pub(crate) fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
         let quant = match self.weights.as_str() {
             "native" => WeightQuant::Native,
             other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,

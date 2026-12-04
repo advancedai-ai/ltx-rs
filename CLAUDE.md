@@ -73,6 +73,14 @@ State and invariants only; the reasoning is in `docs/design.md`.
   `clean_response`; `parity_enhancer.rs`: greedy ids exact, logits 2e-6):
   `--enhance-prompt` on `generate` / `chain`, loaded and run before the
   pipeline.
+- DFR (`ltx_core::dfr` = `dfr_layout.py`, bit-exact in
+  `tests/dfr_layout.rs`; `pipeline_dfr` = `LTX2DFRPipeline` +
+  `LTX2DFRTemporalRefinePipeline` + the docs' recipe, `dfr_compose`):
+  matched stage by stage with replayed draws (`tests/parity_dfr.rs`: slots,
+  stage 2's reference, two ancestral refine rounds, the 16-tile epilogue,
+  ≤ 1.2e-6; the RGB keyframe rebuild 4.5e-4 from 8-bit rounding); the ×2
+  temporal latent upsampler is a `LatentResample` hook (a stub in the
+  tests and `ltx dfr --temporal-stub`).
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`
@@ -87,7 +95,7 @@ State and invariants only; the reasoning is in `docs/design.md`.
   (`fixtures_schedule.py`); guidance at the pipeline defaults (CFG 3 / 7,
   STG 1 / 1 at block 28, modality 3 / 3, rescale 0.7 / 0.7, video / audio),
   30 steps, `DEFAULT_NEGATIVE_PROMPT`: up to 4 DiT forwards per step.
-- CLI: `ltx check | plan | generate | chain`; `--synthetic` runs the tiny
+- CLI: `ltx check | plan | generate | chain | dfr`; `--synthetic` runs the tiny
   configs on synthetic weights through the whole path
   (`crates/ltx-cli/tests/synthetic.rs`). `chain` needs clips of at least
   two overlaps when audio is on (the stitcher's sync contract).
