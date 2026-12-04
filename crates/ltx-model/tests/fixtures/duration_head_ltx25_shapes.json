@@ -1,0 +1,68 @@
+{
+ "attention_pooler.query_tokens": [
+  1,
+  256
+ ],
+ "attention_pooler.to_k.bias": [
+  256
+ ],
+ "attention_pooler.to_k.weight": [
+  256,
+  256
+ ],
+ "attention_pooler.to_out.bias": [
+  256
+ ],
+ "attention_pooler.to_out.weight": [
+  256,
+  256
+ ],
+ "attention_pooler.to_q.bias": [
+  256
+ ],
+ "attention_pooler.to_q.weight": [
+  256,
+  256
+ ],
+ "attention_pooler.to_v.bias": [
+  256
+ ],
+ "attention_pooler.to_v.weight": [
+  256,
+  256
+ ],
+ "audio_input_proj.bias": [
+  256
+ ],
+ "audio_input_proj.weight": [
+  256,
+  2048
+ ],
+ "audio_modality_emb": [
+  256
+ ],
+ "mlp_hidden.bias": [
+  256
+ ],
+ "mlp_hidden.weight": [
+  256,
+  256
+ ],
+ "mlp_out.bias": [
+  1
+ ],
+ "mlp_out.weight": [
+  1,
+  256
+ ],
+ "video_input_proj.bias": [
+  256
+ ],
+ "video_input_proj.weight": [
+  256,
+  4096
+ ],
+ "video_modality_emb": [
+  256
+ ]
+}
