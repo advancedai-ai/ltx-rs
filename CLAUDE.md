@@ -135,8 +135,8 @@ State and invariants only; the reasoning is in `docs/design.md`.
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`
   (latent upsampler), `attention_grouped` (IC-LoRA mask), `tone_map`
   (latent-upsample pipeline), `neighborhood_attention` (diffusion decoder),
-  and attention for head dims 128–512 (`fw_attn_wide`, Gemma). The CUDA
-  kernels of the last three are NVRTC-compiled but not yet run on a GPU. Fresh audio noise is NOT
+  and attention for head dims 128–512 (`fw_attn_wide`, Gemma); all pass
+  `ltx check` on the Server Edition's CUDA. Fresh audio noise is NOT
   scaled by σ₀ (diffusers' `prepare_audio_latents`); video noise is.
 - The full / SFT transformer (`transformer_full/`, `--transformer-dir`,
   `--recipe full`, auto from the directory name): `Schedule::full(steps,
