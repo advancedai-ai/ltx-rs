@@ -12,6 +12,7 @@ use ltx_model::{
     audio_vae::{AudioVae, AudioVaeConfig},
     connectors::{Connectors, ConnectorsConfig, TextContext},
     dit::{LoadOptions, LtxDit, LtxDitConfig},
+    duration_head::{DurationHead, DurationHeadConfig},
     latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig},
     pipeline::Pipeline,
     vae::{VaeConfig, VideoVae},
@@ -71,6 +72,9 @@ pub struct Loaded<B: Backend> {
     pub text: Text<B>,
     /// `latent_upsampler/` (the two-stage recipe), when asked for.
     pub upsampler: Option<LatentUpsampler<B>>,
+    /// `duration_head/` when the checkpoint has one (LTX-2.5): picks the
+    /// frame count when none is given.
+    pub duration: Option<DurationHead<B>>,
 }
 
 pub struct LoadArgs {
@@ -111,6 +115,7 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         };
         return Ok(Loaded {
             upsampler,
+            duration: None,
             pipeline: Pipeline {
                 dit,
                 vae,
@@ -190,11 +195,19 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         }
         false => None,
     };
+    let duration = if root.join("duration_head").is_dir() {
+        let cfg: serde_json::Value =
+            serde_json::from_str(&json(root, "duration_head")?).context("duration_head/config.json")?;
+        Some(DurationHead::load(be, &dir(root, "duration_head")?, DurationHeadConfig::from_json(&cfg)?)?)
+    } else {
+        None
+    };
     let tok = root.join("tokenizer").join("tokenizer.json");
     let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
     eprintln!("all components loaded in {:.1}s", t0.elapsed().as_secs_f64());
     Ok(Loaded {
         upsampler,
+        duration,
         pipeline: Pipeline {
             dit,
             vae,
