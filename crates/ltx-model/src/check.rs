@@ -2471,9 +2471,34 @@ fn upsampler_modes_model<B: Backend>(p: &mut Pair<'_, B>) {
     }
 }
 
+/// The diffusion decoder (synthetic weights) end to end against the CPU:
+/// stages 1–4 (neighbourhood attention, the interleaved RoPE, pixel
+/// shuffles with a dropped frame, the ghost-frame crop) and one stage-5
+/// x0 step on fixed noise.
+fn diffusion_decoder_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::diffusion_decoder::{DiffusionDecoder, DiffusionDecoderConfig};
+    use crate::vae::Vol;
+    let src = ltx_core::weights::Synthetic { seed: 31 };
+    let cfg = DiffusionDecoderConfig::tiny();
+    let (t, h, w) = (2, 3, 3);
+    let z = Rng::new(37).normal(cfg.latent_channels * t * h * w);
+    let (f, ph, pw) = cfg.pixel_dims(t, h, w);
+    let noise = Rng::new(41).normal(cfg.out_channels * f * ph * pw);
+    fn run<B: Backend>(be: &B, cfg: &DiffusionDecoderConfig, src: &dyn ltx_core::weights::WeightSource, z: &[f32], d: (usize, usize, usize), noise: &[f32]) -> Vec<f32> {
+        let dec = DiffusionDecoder::load(be, cfg.clone(), src).expect("tiny diffusion decoder");
+        let v = Vol { buf: be.upload(z), c: cfg.latent_channels, t: d.0, h: d.1, w: d.2 };
+        let y = dec.decode(be, &v, noise, None).expect("diffusion decode");
+        be.download(&y.buf)[..y.len()].to_vec()
+    }
+    let got = run(p.be, &cfg, &src, &z, (t, h, w), &noise);
+    let want = run(&Cpu, &cfg, &src, &z, (t, h, w), &noise);
+    p.record_deep("diffusion decoder tiny [16, 2, 3, 3] -> [3, 9, 48, 48]", got, want, 2.0);
+}
+
 /// Every tiny-model case of the decoders work (called from `models`).
 fn decoders_models<B: Backend>(p: &mut Pair<'_, B>) {
     upsampler_modes_model(p);
+    diffusion_decoder_model(p);
 }
 
 /// The decoders work's ops (`tone_map`, `neighborhood_attention`), on

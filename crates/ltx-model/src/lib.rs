@@ -15,3 +15,5 @@ pub mod latent_upsampler;
 
 // ---- ltx decoders ----
 pub mod pipeline_upsample;
+pub mod diffusion_decoder;
+pub mod pipeline_decode;
