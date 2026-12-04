@@ -75,3 +75,25 @@ WebGPU has no element off by more than 10 %, the same as the mma kernel.
 - **Where the clip's time goes now:** denoise is 78% of it. The DiT step is GEMM-bound at 563 TFLOP/s in MXFP8.
 - **Remaining levers:** fusing the ~1.2 s of small per-layer ops (norms, head splits, gates, activation quantisation), or a 4-bit path.
 - **QKV fusion is not worth it yet:** it would save only about 50 ms of activation quantisation per clip, and it needs a strided RMSNorm op.
+
+## Round 3 (pod `fl5dmwti0fbmz3`, 2026-12-04, same card class, driver and power limit)
+
+New opt-ins:
+- **`--weights mxfp8-fp4ffn`:** both FFNs run NVFP4 W4A4, made at load by `Nvfp4::quantize`, the activation recipe's encoder. The attention linears stay MXFP8.
+- **`LTX_MXFP8_ALL_BLOCKS=1`:** no bf16 edge blocks under the MXFP8 rules.
+
+`ltx check --backend cuda --ops`: 188 / 188, NVFP4 W4A4 cases at 3–4e-3.
+
+All runs use `--attn8 pv8`, with cuBLASLt pinned and seed 42.
+
+| weights | denoise | PSNR vs bf16 |
+|---|---|---|
+| `mxfp8` | 4.23 s | 29.5 dB |
+| `mxfp8`, all blocks | 4.08 s | 28.1 dB |
+| `mxfp8-fp4ffn` | 3.86 s | 25.3 dB |
+| `mxfp8-fp4ffn`, all blocks | **3.66 s** | 25.6 dB (`fp4ffn-all-blocks.jpg`: same scene, subject and poses, clean) |
+
+- **FP4 GEMMs:** the FFN up / down GEMMs take 0.31 ms per call in W4A4, against 0.57 ms in MXFP8. The profiled GEMMs overall run at 661 TFLOP/s.
+- **Fastest single clip:** 3.66 s denoise + 1.08 s decode + 0.15 s audio ≈ **4.9 s for 5.04 s of video**, just under real time on this card.
+- **Chain estimate:** about (0.18 + 3.66 + 1.08 + 0.15 + ~0.2) / 4.67 ≈ RTF 1.13. This is an estimate, not measured.
+- **Status:** opt-in, not the default. The PSNR drop is a different sample, not visible damage, but it has been checked on one prompt only.

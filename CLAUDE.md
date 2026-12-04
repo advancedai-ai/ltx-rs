@@ -93,7 +93,10 @@ State and invariants only; the reasoning is in `docs/design.md`.
   `docs/runs/2026-12-03-runpod-pro6000-perf`), 832×480×121 distilled with
   audio: bf16 denoise 5.86 s + decode 1.07 s + audio 0.15 s; `--weights
   mxfp8 --attn8 pv8` denoise 4.24 s (29.9 dB from bf16, clean), 5.47 s per
-  5.04 s clip, a 4-clip chain at steady RTF 1.24. The step is GPU-bound (kernel time = wall).
+  5.04 s clip, a 4-clip chain at steady RTF 1.24; `--weights mxfp8-fp4ffn`
+  (NVFP4 W4A4 FFNs made at load, `Nvfp4::quantize`) with
+  `LTX_MXFP8_ALL_BLOCKS=1` denoise 3.66 s (25.6 dB from bf16, clean on one
+  prompt), ≈ 4.9 s per 5.04 s clip. The step is GPU-bound (kernel time = wall).
   CUDA conv3d / conv1d with cin ≥ 64 run as chunked im2col + cuBLAS
   (`LTX_CUDA_CONV=mma` for the old kernel), small uploads go through a
   pinned ring without a stream sync, and the text encoder is resident when
