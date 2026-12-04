@@ -1570,3 +1570,36 @@ impl<B: Backend> Pipeline<B> {
         Ok(out)
     }
 }
+
+/// A stand-in ×2 temporal latent upsampler for tests and the synthetic CLI
+/// path until the real `LTX2LatentUpsamplerModel(temporal_upsample=True)`
+/// is wired in: `[c, F, H, W]` → `[c, 2F − 1, H, W]`, the input frames at
+/// even indices and the mean of their neighbours between (on the host).
+pub struct InterpolateTemporal;
+
+impl<B: Backend> LatentResample<B> for InterpolateTemporal {
+    fn resample(&self, be: &B, x: &Vol<B>) -> Result<Vol<B>> {
+        let (c, f, hw) = (x.c, x.t, x.h * x.w);
+        if f == 0 {
+            return Err(Error::Geometry("temporal upsample of no frames".into()));
+        }
+        let v = be.download(&x.buf);
+        let t = 2 * f - 1;
+        let mut y = vec![0f32; c * t * hw];
+        for ch in 0..c {
+            for j in 0..t {
+                let a = &v[(ch * f + j / 2) * hw..][..hw];
+                let out = &mut y[(ch * t + j) * hw..][..hw];
+                if j % 2 == 0 {
+                    out.copy_from_slice(a);
+                } else {
+                    let b = &v[(ch * f + j / 2 + 1) * hw..][..hw];
+                    for ((o, p), q) in out.iter_mut().zip(a).zip(b) {
+                        *o = 0.5 * (p + q);
+                    }
+                }
+            }
+        }
+        Ok(Vol { buf: be.upload(&y), c, t, h: x.h, w: x.w })
+    }
+}

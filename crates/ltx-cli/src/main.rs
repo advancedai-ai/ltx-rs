@@ -9,6 +9,7 @@ use ltx_core::{
 };
 use std::path::{Path, PathBuf};
 
+mod dfr;
 #[allow(dead_code)]
 mod media;
 mod models;
@@ -140,6 +141,10 @@ enum Cmd {
         #[arg(long = "next-prompt")]
         next_prompts: Vec<String>,
     },
+    /// Diffusion Fidelity Rendering (diffusers' DFR recipe): keyframe
+    /// slots, two spatial stages, optional temporal refine rounds and a
+    /// tiled epilogue.
+    Dfr(dfr::DfrArgs),
 }
 
 /// Run `body` with the selected backend; an explicit choice never falls back.
@@ -363,6 +368,10 @@ fn main() -> Result<()> {
         } => {
             let kind = resolve(run.backend);
             with_backend!(kind, |be| run::chain(&be, &run, clips, overlap, &next_prompts))
+        }
+        Cmd::Dfr(args) => {
+            let kind = resolve(args.run.backend);
+            with_backend!(kind, |be| dfr::run(&be, &args))
         }
     }
 }

@@ -139,7 +139,7 @@ pub fn choose_segment_length(content_frames: usize, tcr: usize) -> usize {
 
 /// `resolve_canvas`: pad `num_frames − 1` up to whole segments.
 pub fn resolve_canvas(num_frames: usize, tcr: usize) -> Result<Canvas> {
-    if num_frames == 0 || (num_frames - 1) % tcr != 0 {
+    if num_frames == 0 || !(num_frames - 1).is_multiple_of(tcr) {
         return Err(Error::Geometry(format!(
             "`num_frames` must satisfy (num_frames - 1) % {tcr} == 0, got {num_frames}"
         )));
@@ -160,7 +160,7 @@ pub fn resolve_canvas(num_frames: usize, tcr: usize) -> Result<Canvas> {
 
 /// A pixel frame on a latent border → its latent index.
 pub fn pixel_to_latent_index(pixel_frame: usize, tcr: usize) -> Result<usize> {
-    if pixel_frame % tcr != 0 {
+    if !pixel_frame.is_multiple_of(tcr) {
         return Err(Error::Geometry(format!("Pixel frame {pixel_frame} is not on the x{tcr} latent border")));
     }
     Ok(pixel_frame / tcr)

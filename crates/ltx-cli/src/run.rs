@@ -229,7 +229,7 @@ impl RunArgs {
         self.load_with(be, encoder, false)
     }
 
-    fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
+    pub(crate) fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
         let quant = match self.weights.as_str() {
             "native" => WeightQuant::Native,
             other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,
@@ -259,7 +259,7 @@ fn path_with(out: &Path, ext: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
-fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, rate: usize) -> Result<()> {
+pub(crate) fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, rate: usize) -> Result<()> {
     let y = path_with(out, ".y4m");
     media::write_y4m(&y, frames.t, frames.w, frames.h, &frames.data, fps.round() as u32)?;
     eprintln!("wrote {} ({} frames {}x{})", y.display(), frames.t, frames.w, frames.h);
