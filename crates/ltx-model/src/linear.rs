@@ -334,9 +334,12 @@ pub fn load_host(
             WeightQuant::Int4 { group, hqq, .. } => {
                 HostWeight::Q4(Q4::quantize(&w, rows, cols, group, hqq))
             }
-            // NVFP4 is only ever read from a checkpoint; a dequantized merge is
-            // re-quantized to int8 so the device cost stays small.
-            WeightQuant::Nvfp4 => HostWeight::Q8(Q8::quantize(&w, rows, cols)),
+            // NVFP4 made at load (W4A4; `mxfp8-fp4ffn`'s FFNs), int8 when the
+            // row length does not split into 16-column groups.
+            WeightQuant::Nvfp4 | WeightQuant::Mxfp8Fp4Ffn if cols.is_multiple_of(16) => {
+                HostWeight::Nvfp4(Nvfp4::quantize(&w, rows, cols, true))
+            }
+            WeightQuant::Nvfp4 | WeightQuant::Mxfp8Fp4Ffn => HostWeight::Q8(Q8::quantize(&w, rows, cols)),
             WeightQuant::Mxfp8 if cols.is_multiple_of(32) => {
                 HostWeight::Mxfp8(Mxfp8::quantize(&w, rows, cols))
             }

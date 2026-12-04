@@ -36,12 +36,16 @@ pub enum WeightQuant {
     /// (cuBLASLt `VEC32_UE8M0`, sm_100+; emulated elsewhere). Sol-H3 /
     /// fastvideo-rs's recipe: see [`WeightQuant::for_block`].
     Mxfp8,
+    /// MXFP8 attention + NVFP4 W4A4 FFNs, both made at load (`mxfp8-fp4ffn`;
+    /// opt-in, LTX): the FFN GEMMs on FP4 tensor cores (sm_100+).
+    Mxfp8Fp4Ffn,
 }
 
 impl WeightQuant {
     pub fn attn(self) -> Self {
         match self {
             Self::Int4 { ffn_only: true, .. } => Self::Int8,
+            Self::Mxfp8Fp4Ffn => Self::Mxfp8,
             q => q,
         }
     }
@@ -80,7 +84,10 @@ impl WeightQuant {
     /// same edges). Every other format applies to every block.
     pub fn for_block(self, block: usize, layers: usize) -> Self {
         match self {
-            Self::Mxfp8 if block < MXFP8_FIRST_BLOCK || block + MXFP8_BF16_TAIL >= layers => {
+            Self::Mxfp8 | Self::Mxfp8Fp4Ffn
+                if !mxfp8_all_blocks()
+                    && (block < MXFP8_FIRST_BLOCK || block + MXFP8_BF16_TAIL >= layers) =>
+            {
                 Self::Native
             }
             q => q,
@@ -101,6 +108,11 @@ impl WeightQuant {
     }
 }
 
+/// `LTX_MXFP8_ALL_BLOCKS=1`: no bf16 edge blocks under MXFP8.
+pub fn mxfp8_all_blocks() -> bool {
+    std::env::var("LTX_MXFP8_ALL_BLOCKS").is_ok_and(|v| v == "1")
+}
+
 /// Blocks before this one stay in the backend's precision under MXFP8.
 pub const MXFP8_FIRST_BLOCK: usize = 2;
 /// Blocks at the end of the stack that stay in the backend's precision under MXFP8.
@@ -113,6 +125,7 @@ impl std::fmt::Display for WeightQuant {
             Self::Int8 => f.write_str("int8"),
             Self::Nvfp4 => f.write_str("nvfp4"),
             Self::Mxfp8 => f.write_str("mxfp8"),
+            Self::Mxfp8Fp4Ffn => f.write_str("mxfp8-fp4ffn"),
             Self::Int4 {
                 group,
                 hqq,
@@ -135,13 +148,14 @@ impl std::str::FromStr for WeightQuant {
             "int8" | "q8" => Ok(Self::Int8),
             "nvfp4" | "fp4" => Ok(Self::Nvfp4),
             "mxfp8" | "fp8" => Ok(Self::Mxfp8),
+            "mxfp8-fp4ffn" => Ok(Self::Mxfp8Fp4Ffn),
             _ => {
                 let (s0, ffn_only) = match s.strip_suffix("-ffn") {
                     Some(r) => (r, true),
                     None => (s, false),
                 };
                 let rest = s0.strip_prefix("int4").ok_or_else(|| {
-                    format!("unknown weight format `{s}` (native | int8 | int4[-hqq][-gN][-ffn] | nvfp4 | mxfp8)")
+                    format!("unknown weight format `{s}` (native | int8 | int4[-hqq][-gN][-ffn] | nvfp4 | mxfp8 | mxfp8-fp4ffn)")
                 })?;
                 let (hqq, rest) = match rest.strip_prefix("-hqq") {
                     Some(r) => (true, r),
@@ -676,6 +690,46 @@ impl Nvfp4 {
             }
         }
         out
+    }
+
+    /// Quantize an f32 `[rows, cols]` weight (`cols % 16 == 0`): one tensor
+    /// scale from its maximum ([`nvfp4_global`]), an E4M3 scale and E2M1
+    /// codes per 16 columns ([`nvfp4_block`]), the recipe the activation
+    /// side uses ([`Nvfp4::round_rows`]). Even column in the low nibble.
+    pub fn quantize(w: &[f32], rows: usize, cols: usize, act4: bool) -> Self {
+        use rayon::prelude::*;
+        assert!(cols.is_multiple_of(NVFP4_GROUP) && w.len() == rows * cols);
+        let (enc, dec) = nvfp4_global(amax_abs(w));
+        let groups = cols / NVFP4_GROUP;
+        let per_row: Vec<(Vec<u8>, Vec<u8>)> = w
+            .par_chunks_exact(cols)
+            .map(|row| {
+                let mut packed = vec![0u8; cols / 2];
+                let mut sc = vec![0u8; groups];
+                for (g, blk) in row.chunks_exact(NVFP4_GROUP).enumerate() {
+                    let (s, codes) = nvfp4_block(blk, enc);
+                    sc[g] = s;
+                    for i in 0..NVFP4_GROUP / 2 {
+                        packed[g * NVFP4_GROUP / 2 + i] = codes[2 * i] | (codes[2 * i + 1] << 4);
+                    }
+                }
+                (packed, sc)
+            })
+            .collect();
+        let (mut packed, mut scales) = (Vec::with_capacity(rows * cols / 2), Vec::with_capacity(rows * groups));
+        for (p, s) in per_row {
+            packed.extend(p);
+            scales.extend(s);
+        }
+        Self {
+            packed,
+            scales,
+            alpha: dec,
+            rows,
+            cols,
+            first_high: false,
+            act4,
+        }
     }
 
     /// Scales as f32, `[rows, cols/16]`, for kernels that take them as numbers.
@@ -1325,5 +1379,29 @@ mod tests {
             bits(&sw2.dequantize()[..cols]),
             bits(&d[(rows / 2) * cols..(rows / 2 + 1) * cols])
         );
+    }
+}
+
+#[cfg(test)]
+mod nvfp4_quantize_tests {
+    use super::*;
+
+    #[test]
+    fn weight_quantize_round_trips_like_the_activation_recipe() {
+        let mut rng = crate::rng::Rng::new(5);
+        let (rows, cols) = (7, 64);
+        // bf16-representable, as the oracle rounds to bf16 first (an f32
+        // value a hair across an E2M1 boundary would flip a code).
+        let w: Vec<f32> = rng.normal(rows * cols).iter().map(|&v| bf16_round(v)).collect();
+        let q = Nvfp4::quantize(&w, rows, cols, true);
+        // Dequantising equals the activation oracle's rounding of the same
+        // values (same tensor scale, same per-16 blocks) up to its bf16 pre-round.
+        let d = q.dequantize();
+        let want = Nvfp4::round_rows(&w.iter().map(|&v| bf16_round(v)).collect::<Vec<_>>(), cols);
+        let err = d.iter().zip(&want).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(err < 1e-6, "{err}");
+        let rel = d.iter().zip(&w).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt()
+            / w.iter().map(|b| b * b).sum::<f32>().sqrt();
+        assert!(rel < 0.15, "{rel}");
     }
 }
