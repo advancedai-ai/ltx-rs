@@ -104,6 +104,7 @@ fn case(name: &str, conds: &[(isize, f32)], sigmas: &[f32]) {
         audio: true,
         noise: Some((get(&fx, &format!("{name}.noise_video")).0, get(&fx, &format!("{name}.noise_audio")).0)),
         guidance: None,
+        extras: Default::default(),
     };
     eprintln!("case {name}:");
     let mut timings = Timings::default();

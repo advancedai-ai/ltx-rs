@@ -141,6 +141,55 @@ pub struct Request<'a, B: Backend> {
     /// `None` (or scales that change nothing): the unguided loop, one DiT
     /// forward per step.
     pub guidance: Option<Guidance<'a, B>>,
+    /// `motion_speed`, `noise_scale` and `audio_latents`; `Default` is the
+    /// reference's defaults.
+    pub extras: Extras,
+}
+
+/// Supplied audio latents (`__call__`'s `audio_latents`): normalised packed
+/// rows `[frames, audio_in_channels]` (`AudioEncoder::pack_normalize` of the
+/// raw `[C, L, M]` the reference takes). As in the reference they set the
+/// clip's audio length and are re-noised to the noise scale
+/// (`ns·noise + (1 − ns)·latents`, `_create_noised_state`).
+#[derive(Debug, Clone)]
+pub struct AudioLatents {
+    pub packed: Vec<f32>,
+    pub frames: usize,
+}
+
+/// `LTX2ConditionPipeline.__call__` arguments beyond the released recipe's.
+#[derive(Debug, Clone)]
+pub struct Extras {
+    /// `motion_speed`: RoPE time runs at [`conditioning_frame_rate`]`(fps,
+    /// motion_speed)` (video grid and keyframe coordinates); the audio
+    /// length still follows the playback fps. `0.2` is the Slow-Motion-Control
+    /// LoRA's 5× slow motion.
+    pub motion_speed: f32,
+    /// `noise_scale`: the initial noise level of every token (`None` =
+    /// `sigmas[0]`, the reference's default when sigmas are passed). Fresh
+    /// video noise is scaled by it, supplied audio latents re-noised to it.
+    pub noise_scale: Option<f32>,
+    pub audio_latents: Option<AudioLatents>,
+}
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            motion_speed: 1.0,
+            noise_scale: None,
+            audio_latents: None,
+        }
+    }
+}
+
+/// `conditioning_frame_rate` (diffusers `pipelines/ltx2/utils.py`):
+/// `frame_rate / motion_speed` (the division in f64, as Python's, then the
+/// f32 torch divides the coordinates by).
+pub fn conditioning_frame_rate(frame_rate: f32, motion_speed: f32) -> Result<f32> {
+    if !(motion_speed > 0.0) {
+        return Err(Error::Config(format!("motion_speed must be positive, got {motion_speed}")));
+    }
+    Ok((frame_rate as f64 / motion_speed as f64) as f32)
 }
 
 pub struct Output {
@@ -407,6 +456,14 @@ impl<B: Backend> Pipeline<B> {
             return Err(Error::Geometry("the VAE's compression is not LTX's 8×32×32".into()));
         }
         let n = plan.tokens();
+        let ex = &req.extras;
+        let cfps = conditioning_frame_rate(g.fps, ex.motion_speed)?;
+        if init.is_some() && (ex.audio_latents.is_some() || ex.noise_scale.is_some()) {
+            return Err(Error::Config("audio latents / a noise scale with the two-stage recipe are not ported".into()));
+        }
+        // The audio length: the supplied latents' (the reference infers it
+        // from their shape), else the clip's.
+        let na = ex.audio_latents.as_ref().map_or(g.audio_frames(), |a| a.frames);
 
         // 1. Conditions: encode, normalise, pack `[tokens, lc]`.
         let t0 = std::time::Instant::now();
@@ -437,17 +494,16 @@ impl<B: Backend> Pipeline<B> {
         timings.encode_s = t0.elapsed().as_secs_f64();
 
         // 2. Initial state: `noise·(1 − m)·σ0 + clean·(1 − (1 − m)·σ0)`.
-        let sigma0 = req.schedule.sigmas[0];
+        let sigma0 = ex.noise_scale.unwrap_or(req.schedule.sigmas[0]);
         let (noise, audio_noise) = match &req.noise {
             Some((v, a)) => {
-                if v.len() != n * lc || a.len() != g.audio_frames() * cfg.audio_in_channels {
+                if v.len() != n * lc || a.len() != na * cfg.audio_in_channels {
                     return Err(Error::Config("supplied noise has the wrong shape".into()));
                 }
                 (v.clone(), a.clone())
             }
-            None => (rng.normal(n * lc), rng.normal(g.audio_frames() * cfg.audio_in_channels)),
+            None => (rng.normal(n * lc), rng.normal(na * cfg.audio_in_channels)),
         };
-        let na = g.audio_frames();
         let la = cfg.audio_in_channels;
         let (mut x, mut xa): (Vec<f32>, Vec<f32>) = match init {
             None => (
@@ -461,7 +517,19 @@ impl<B: Backend> Pipeline<B> {
                 // diffusers' `prepare_audio_latents` applies `noise_scale`
                 // only to supplied audio latents (`_create_noised_state`),
                 // never to fresh noise.
-                audio_noise,
+                match &ex.audio_latents {
+                    None => audio_noise,
+                    Some(al) => {
+                        if al.packed.len() != na * la {
+                            return Err(Error::Config("supplied audio latents have the wrong shape".into()));
+                        }
+                        audio_noise
+                            .iter()
+                            .zip(&al.packed)
+                            .map(|(z, l)| sigma0 * z + (1.0 - sigma0) * l)
+                            .collect()
+                    }
+                },
             ),
             Some(it) => {
                 if it.video.len() != n * lc || it.audio.len() != na * la {
@@ -474,9 +542,10 @@ impl<B: Backend> Pipeline<B> {
         };
 
         // 3. Positions: the base grid, then any keyframe tokens.
-        let mut coords = cfg.video_coords(lf, lh, lw, g.fps);
+        // RoPE time at the conditioning frame rate (`fps / motion_speed`).
+        let mut coords = cfg.video_coords(lf, lh, lw, cfps);
         for p in plan.conditions.iter().filter(|p| p.latent_index > 0) {
-            coords = concat_coords(&coords, &keyframe_coords(p, lh, lw, cfg.vae_scale_factors, g.fps));
+            coords = concat_coords(&coords, &keyframe_coords(p, lh, lw, cfg.vae_scale_factors, cfps));
         }
         let pos = self.dit.positions(be, &coords, &cfg.audio_coords(na));
 
@@ -692,7 +761,14 @@ impl<B: Backend> Pipeline<B> {
                 scales: g.scales.clone(),
                 negative: g.negative,
             }),
+            extras: Extras {
+                motion_speed: req.extras.motion_speed,
+                ..Extras::default()
+            },
         };
+        if req.extras.audio_latents.is_some() || req.extras.noise_scale.is_some() {
+            return Err(Error::Config("the two-stage recipe takes no audio latents or noise scale here".into()));
+        }
         let d1 = self.denoise_from(be, ctx, &r1, &mut rng, None, timings, &mut |i, _| on_step(i, total))?;
 
         let tu = std::time::Instant::now();
@@ -711,6 +787,10 @@ impl<B: Backend> Pipeline<B> {
                 scales: g.scales.clone(),
                 negative: g.negative,
             }),
+            extras: Extras {
+                motion_speed: req.extras.motion_speed,
+                ..Extras::default()
+            },
         };
         // Stage 1's audio latents go through `_denormalize_audio_latents`
         // (output_type "latent") and `_normalize_audio_latents` (stage 2's

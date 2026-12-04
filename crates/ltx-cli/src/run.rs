@@ -329,6 +329,7 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) 
             scales,
             negative: neg.as_ref(),
         }),
+        extras: Default::default(),
     };
     let stage2 = Stage2 {
         schedule: parse_sigmas(stage2_sigmas, g.video_tokens())?,
@@ -374,6 +375,7 @@ pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isi
             scales,
             negative: neg.as_ref(),
         }),
+        extras: Default::default(),
     };
     let mut t = Timings::default();
     let out = m.pipeline.generate(be, &ctx, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
@@ -426,6 +428,7 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
                 scales: self.scales.clone(),
                 negative: self.negative.as_ref(),
             }),
+            extras: Default::default(),
         };
         debug_assert!(cond.is_none_or(|f| f.t == self.overlap));
         let mut t = Timings::default();
