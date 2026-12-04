@@ -5127,9 +5127,10 @@ impl Backend for Cuda {
 
 #[cfg(test)]
 mod tests {
-    /// Needs libnvrtc only (no GPU): `pip install nvidia-cuda-nvrtc-cu12` and
-    /// point `LD_LIBRARY_PATH` at its `lib/`. Skipped when NVRTC cannot be loaded.
-    #[test]
+    // The NVRTC tests need libnvrtc only (no GPU): `pip install
+    // nvidia-cuda-nvrtc-cu12` and point `LD_LIBRARY_PATH` at its `lib/`.
+    // Skipped when NVRTC cannot be loaded.
+
     /// `LTX_PTX_OUT=<file> cargo test -p ltx-cuda dump_ptx` writes the sm_89
     /// PTX for `ptxas -v` (registers, spills, shared memory per kernel).
     #[test]

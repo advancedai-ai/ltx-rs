@@ -14,8 +14,8 @@ State and invariants only; the reasoning is in `docs/design.md`.
 - The CPU backend is ground truth. GPU code is trusted only after
   `ltx check --backend <b>` passes on that hardware: 192 / 192 on an RTX PRO
   6000 Server Edition (sm_120, 595.112.07) for CUDA at 3e-2 and WebGPU at
-  1e-2, and on lavapipe; the CUDA kernels NVRTC-compile for sm_80 / 89 / 100
-  / 120. The deepest tiny models (vocoder + BWE, VAE decode) take 2× the op
+  1e-2 (before the round-4 components); 214 / 214 on lavapipe (WebGPU) and
+  the CPU now; the CUDA kernels NVRTC-compile for sm_80 / 89 / 100 / 120. The deepest tiny models (vocoder + BWE, VAE decode) take 2× the op
   tolerance (`Pair::record_deep`: bf16 rounding over 20+ layers, 3.3–3.8e-2).
 - Real weights (`docs/runs/2026-12-03-runpod-pro6000-first-real`): the DiT
   on real step-0 inputs matches diffusers' at cosine 0.99989 (bf16), the
@@ -49,9 +49,31 @@ State and invariants only; the reasoning is in `docs/design.md`.
   the denormalised latents, video and carried audio re-noised to the
   STAGE_2 tail's first sigma; unconditioned only) are matched too
   (`tests/parity_upsampler.rs`, `tests/parity_two_stage.rs`); CLI `ltx
-  generate --two-stage`. Not ported: the rational resampler / temporal
-  upsampler, AdaIN / tone map (off by default), DFR, the enhancer's vision
-  tower (I2V enhancement; `--enhance-prompt --cond` is refused).
+  generate --two-stage`. The upsampler's other modes (`UpsampleMode`:
+  temporal ×2 = `temporal_latent_upsampler/`, first frame dropped →
+  `[c, 2F − 1, H, W]`; spatio-temporal ×2; the rational resampler as a
+  grouped strided blur conv; `dims = 2`; `parity_upsampler_modes.rs`) and
+  `pipeline_upsample` (`LTX2LatentUpsamplePipeline`'s `adain_factor` and
+  `tone_map_compression_ratio`, off by default as in diffusers;
+  `parity_upsample_pipeline.rs`; `--adain-factor` / `--tone-map` on
+  `--two-stage`) are matched too.
+- `diffusion_decoder` (`LTX2VideoDiffusionDecoderModel`: ghost frames,
+  NATTEN 3-D neighbourhood attention, the interleaved RoPE folded into
+  rotate-half by a load-time permutation, SwiGLU in 16384-token tiles,
+  pixel-shuffle stages, AdaLN stage 5, reverse Euler) + `pipeline_decode`
+  (`LTX2VideoDiffusionDecodePipeline`): ≤ 4.7e-7
+  (`parity_diffusion_decoder.rs`). CLI `generate --diffusion-decode`
+  (`--decode-steps`, `--decode-seed`; also with `--two-stage`) and `ltx
+  decode --dump` (an `LTX_DUMP` file's latents).
+- IC-LoRA / HDR (`pipeline_ic`: `LTX2InContextPipeline`,
+  `LTX2HDRPipeline`; `parity_ic.rs`, ≤ 1.8e-5): references appended after
+  the keyframes at their own positions (× downscale factor), the grouped
+  self-attention mask (`attention_grouped`, from
+  `conditioning_attention_strength` or a pixel mask), HDR's padded
+  references, scene embeddings, frozen audio and LogC3 linear output.
+  LoRAs (LTX original-format or Diffusers PEFT keys) merge into the DiT and
+  the connectors at load (`ltx_core::lora::Merged`; an unused LoRA module
+  is an error). CLI `ltx ic --reference V[:S] --lora F[:S]`, `ltx hdr`.
 - Conditioning inputs (`Request.extras`, `parity_pipeline_cond.rs`):
   `motion_speed` (RoPE time at `fps / motion_speed` for the grid and the
   keyframes; audio length at playback fps), `noise_scale` (default σ₀),
@@ -81,15 +103,30 @@ State and invariants only; the reasoning is in `docs/design.md`.
   `tests/dfr_layout.rs`; `pipeline_dfr` = `LTX2DFRPipeline` +
   `LTX2DFRTemporalRefinePipeline` + the docs' recipe, `dfr_compose`):
   matched stage by stage with replayed draws (`tests/parity_dfr.rs`: slots,
-  stage 2's reference, two ancestral refine rounds, the 16-tile epilogue,
-  ≤ 1.2e-6; the RGB keyframe rebuild 4.5e-4 from 8-bit rounding); the ×2
-  temporal latent upsampler is a `LatentResample` hook (a stub in the
-  tests and `ltx dfr --temporal-stub`).
+  stage 2's reference, two ancestral refine rounds on a stub, the 16-tile
+  epilogue, ≤ 1.2e-6; the RGB keyframe rebuild 4.5e-4 from 8-bit rounding;
+  one round on the real tiny temporal upsampler 4.7e-7). `ltx dfr
+  --rounds N` loads `temporal_latent_upsampler/` (`--temporal-stub` for
+  tests); `--lora F[:S]` is the docs' detailing IC-LoRA
+  (`Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler` at 0.5, a
+  separate repo, not on the volume), merged into a second DiT
+  (`pipeline_dfr::Detailer`, twice the DiT's memory) that runs stage 2 and
+  the epilogue only.
+- The release's extra components (`duration_head/`, `prompt_enhancer/`,
+  `processor/`, `diffusion_decoder/`, `temporal_latent_upsampler/`) live
+  in the sibling tree `ltx25-extras/`: every loader looks under
+  `--model-dir`, then `--extras-dir` (default `<model-dir>/../ltx25-extras`
+  when it exists; `models::component_dir`).
+- Not ported: the perturbation-mask STG lerp (unused), batches. Not yet
+  run on real weights: the upsampler's other modes, AdaIN / tone map, the
+  diffusion decoder, IC-LoRA / HDR, DFR, the duration head, the enhancer.
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`
-  (latent upsampler), and attention for head dims 128–512
-  (`fw_attn_wide`, Gemma). Fresh audio noise is NOT
+  (latent upsampler), `attention_grouped` (IC-LoRA mask), `tone_map`
+  (latent-upsample pipeline), `neighborhood_attention` (diffusion decoder),
+  and attention for head dims 128–512 (`fw_attn_wide`, Gemma). The CUDA
+  kernels of the last three are NVRTC-compiled but not yet run on a GPU. Fresh audio noise is NOT
   scaled by σ₀ (diffusers' `prepare_audio_latents`); video noise is.
 - The full / SFT transformer (`transformer_full/`, `--transformer-dir`,
   `--recipe full`, auto from the directory name): `Schedule::full(steps,
@@ -99,7 +136,8 @@ State and invariants only; the reasoning is in `docs/design.md`.
   (`fixtures_schedule.py`); guidance at the pipeline defaults (CFG 3 / 7,
   STG 1 / 1 at block 28, modality 3 / 3, rescale 0.7 / 0.7, video / audio),
   30 steps, `DEFAULT_NEGATIVE_PROMPT`: up to 4 DiT forwards per step.
-- CLI: `ltx check | plan | generate | chain | dfr`; `--synthetic` runs the tiny
+- CLI: `ltx check | plan | generate | chain | ic | hdr | dfr | decode`;
+  `--synthetic` runs the tiny
   configs on synthetic weights through the whole path
   (`crates/ltx-cli/tests/synthetic.rs`). `chain` needs clips of at least
   two overlaps when audio is on (the stitcher's sync contract).
