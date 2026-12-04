@@ -116,9 +116,9 @@ pub fn quantize_dit(
                     f16_bytes(&q.zeros),
                 ));
             }
-            WeightQuant::Nvfp4 => {
+            WeightQuant::Nvfp4 | WeightQuant::Mxfp8Fp4Ffn => {
                 return Err(Error::Weights(
-                    "NVFP4 is a loaded format, not an export target".into(),
+                    "NVFP4 is a loaded (or load-time) format, not an export target".into(),
                 ));
             }
             WeightQuant::Native => unreachable!(),
