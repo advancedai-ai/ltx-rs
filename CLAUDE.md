@@ -14,8 +14,9 @@ State and invariants only; the reasoning is in `docs/design.md`.
 - The CPU backend is ground truth. GPU code is trusted only after
   `ltx check --backend <b>` passes on that hardware: 192 / 192 on an RTX PRO
   6000 Server Edition (sm_120, 595.112.07) for CUDA at 3e-2 and WebGPU at
-  1e-2 (before the round-4 components); 214 / 214 on lavapipe (WebGPU) and
-  the CPU now; the CUDA kernels NVRTC-compile for sm_80 / 89 / 100 / 120. The deepest tiny models (vocoder + BWE, VAE decode) take 2× the op
+  1e-2 (before the round-4 components); 214 / 214 on lavapipe (WebGPU), the
+  CPU and that card's CUDA (`docs/runs/2026-12-04-runpod-pro6000-port-rest`);
+  the CUDA kernels NVRTC-compile for sm_80 / 89 / 100 / 120. The deepest tiny models (vocoder + BWE, VAE decode) take 2× the op
   tolerance (`Pair::record_deep`: bf16 rounding over 20+ layers, 3.3–3.8e-2).
 - Real weights (`docs/runs/2026-12-03-runpod-pro6000-first-real`): the DiT
   on real step-0 inputs matches diffusers' at cosine 0.99989 (bf16), the
@@ -117,9 +118,18 @@ State and invariants only; the reasoning is in `docs/design.md`.
   in the sibling tree `ltx25-extras/`: every loader looks under
   `--model-dir`, then `--extras-dir` (default `<model-dir>/../ltx25-extras`
   when it exists; `models::component_dir`).
-- Not ported: the perturbation-mask STG lerp (unused), batches. Not yet
-  run on real weights: the upsampler's other modes, AdaIN / tone map, the
-  diffusion decoder, IC-LoRA / HDR, DFR, the duration head, the enhancer.
+- Not ported: the perturbation-mask STG lerp (unused), batches. Run on
+  real weights on the Server Edition and clean
+  (`docs/runs/2026-12-04-runpod-pro6000-port-rest`): the duration head, the
+  enhancer (text and I2V), `--motion-speed`, CRF conditioning, two-stage
+  with AdaIN / tone map, the diffusion decoder (26.5 s against the VAE's
+  1.1 s: the CUDA `neighborhood_attention` is the naive kernel), DFR with 0
+  and 1 temporal rounds, `--cond-audio` (with a ladder below σ = 1:
+  `--noise-scale 0.5` under σ₀ = 1 washes the video out, as in diffusers),
+  the Ingredients IC-LoRA (wants a reference sheet; a scene reference is
+  copied; not compared with diffusers at full size). Not yet run on real
+  weights: HDR, the Slow-Motion and Pixel-Spatial-Upscaler LoRAs (gated
+  repos, HTTP 403), `ltx decode --dump`, the upsampler's other modes.
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`
