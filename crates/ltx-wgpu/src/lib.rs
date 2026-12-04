@@ -64,6 +64,7 @@ const ATTN_WIDE: &str = include_str!("shaders/attn_wide.wgsl");
 const ADD_ACT: &str = include_str!("shaders/add_act.wgsl");
 // ---- ltx decoders ----
 const TONE_MAP: &str = include_str!("shaders/tone_map.wgsl");
+const NEIGHBORHOOD_ATTN: &str = include_str!("shaders/neighborhood_attn.wgsl");
 
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
@@ -2863,6 +2864,44 @@ impl Backend for Wgpu {
         let pipe = self.pipeline("tone_map", || TONE_MAP.to_string());
         let p = [n as u32, (compression * 0.75).to_bits(), 0, 0];
         self.dispatch(&pipe, &p, &[x], Self::grid(n.div_ceil(256)));
+    }
+
+    fn neighborhood_attention(
+        &self,
+        q: &GBuf,
+        k: &GBuf,
+        v: &GBuf,
+        heads: usize,
+        grid: (usize, usize, usize),
+        kernel: (usize, usize, usize),
+        d: usize,
+        out: &GBuf,
+    ) {
+        let (gt, gh, gw) = grid;
+        let rows = gt * gh * gw;
+        let n = heads * rows * d;
+        assert!(d <= 128, "neighborhood_attention: head dim {d} > 128");
+        assert!(n <= q.len && n <= k.len && n <= v.len && n <= out.len);
+        assert!((n as u64) * 4 <= self.max_binding_bytes(), "neighborhood_attention: {n} elements exceed one binding");
+        if n == 0 {
+            return;
+        }
+        let pipe = self.pipeline("neighborhood_attn", || NEIGHBORHOOD_ATTN.to_string());
+        let p = [
+            rows as u32,
+            heads as u32,
+            d as u32,
+            gt as u32,
+            gh as u32,
+            gw as u32,
+            kernel.0.min(gt) as u32,
+            kernel.1.min(gh) as u32,
+            kernel.2.min(gw) as u32,
+            (1.0 / (d as f32).sqrt()).to_bits(),
+            0,
+            0,
+        ];
+        self.dispatch(&pipe, &p, &[q, k, v, out], Self::grid(rows * heads));
     }
 }
 

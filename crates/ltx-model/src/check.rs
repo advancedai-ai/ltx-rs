@@ -2496,4 +2496,28 @@ fn decoders_ops<B: Backend>(p: &mut Pair<'_, B>) {
         });
         p.record(format!("tone_map {n} compression {comp}"), got, want);
     }
+    // Windows of one chunk and of several (64 keys per chunk), shifted at
+    // every border, kernels clamped to the grid, head dims 8 to 128.
+    for &(heads, grid, kernel, d) in &[
+        (2usize, (3usize, 5usize, 6usize), (3usize, 3usize, 3usize), 16usize),
+        (1, (4, 7, 9), (3, 5, 5), 64),
+        (3, (2, 3, 4), (3, 7, 7), 8),
+        (2, (2, 4, 4), (1, 3, 3), 128),
+        (2, (5, 8, 8), (3, 7, 7), 96),
+    ] {
+        let rows = grid.0 * grid.1 * grid.2;
+        let (q, k, v) = (r.normal(heads * rows * d), r.normal(heads * rows * d), r.normal(heads * rows * d));
+        let run = |b: &dyn Fn() -> Vec<f32>| b();
+        let got = run(&|| {
+            let o = be.alloc(rows * heads * d);
+            be.neighborhood_attention(&be.upload(&q), &be.upload(&k), &be.upload(&v), heads, grid, kernel, d, &o);
+            be.download(&o)[..rows * heads * d].to_vec()
+        });
+        let want = run(&|| {
+            let o = cpu.alloc(rows * heads * d);
+            cpu.neighborhood_attention(&cpu.upload(&q), &cpu.upload(&k), &cpu.upload(&v), heads, grid, kernel, d, &o);
+            cpu.download(&o)[..rows * heads * d].to_vec()
+        });
+        p.record(format!("neighborhood_attention h{heads} grid {grid:?} kernel {kernel:?} d{d}"), got, want);
+    }
 }

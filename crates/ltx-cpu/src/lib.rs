@@ -283,6 +283,68 @@ pub fn attention_reference_into(
         });
 }
 
+/// Per axis: the first position of the window of `k = min(kernel, n)`
+/// around `i`, shifted inward at the borders (NATTEN).
+pub fn na_window_start(i: usize, n: usize, kernel: usize) -> (usize, usize) {
+    let k = kernel.min(n);
+    let s = (i as isize - (k / 2) as isize).clamp(0, (n - k) as isize) as usize;
+    (s, k)
+}
+
+/// [`ltx_core::Backend::neighborhood_attention`] on host slices.
+#[allow(clippy::too_many_arguments)]
+pub fn neighborhood_attention_reference(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    heads: usize,
+    grid: (usize, usize, usize),
+    kernel: (usize, usize, usize),
+    d: usize,
+    out: &mut [f32],
+) {
+    let (gt, gh, gw) = grid;
+    let rows = gt * gh * gw;
+    let scale = 1.0 / (d as f32).sqrt();
+    out[..rows * heads * d]
+        .par_chunks_mut(heads * d)
+        .enumerate()
+        .for_each(|(i, orow)| {
+            let (ti, yi, xi) = (i / (gh * gw), (i / gw) % gh, i % gw);
+            let (t0, kt) = na_window_start(ti, gt, kernel.0);
+            let (y0, kh) = na_window_start(yi, gh, kernel.1);
+            let (x0, kw) = na_window_start(xi, gw, kernel.2);
+            let keys: Vec<usize> = (t0..t0 + kt)
+                .flat_map(|t| (y0..y0 + kh).flat_map(move |y| (x0..x0 + kw).map(move |x| (t * gh + y) * gw + x)))
+                .collect();
+            let mut p = vec![0f32; keys.len()];
+            for h in 0..heads {
+                let qi = &q[(h * rows + i) * d..][..d];
+                let mut mx = f32::NEG_INFINITY;
+                for (pj, &j) in p.iter_mut().zip(&keys) {
+                    let kj = &k[(h * rows + j) * d..][..d];
+                    *pj = qi.iter().zip(kj).map(|(a, b)| a * b).sum::<f32>() * scale;
+                    mx = mx.max(*pj);
+                }
+                let mut den = 0f64;
+                for pj in p.iter_mut() {
+                    *pj = (*pj - mx).exp();
+                    den += *pj as f64;
+                }
+                let mut acc = vec![0f64; d];
+                for (&pj, &j) in p.iter().zip(&keys) {
+                    let vj = &v[(h * rows + j) * d..][..d];
+                    for c in 0..d {
+                        acc[c] += pj as f64 * vj[c] as f64;
+                    }
+                }
+                for c in 0..d {
+                    orow[h * d + c] = (acc[c] / den) as f32;
+                }
+            }
+        });
+}
+
 pub fn vsa_reference(
     q: &[f32],
     k: &[f32],
@@ -1875,6 +1937,22 @@ impl Backend for Cpu {
             *v *= 1.0 - 0.8 * s * sig;
         });
     }
+
+    fn neighborhood_attention(
+        &self,
+        q: &CpuBuf,
+        k: &CpuBuf,
+        v: &CpuBuf,
+        heads: usize,
+        grid: (usize, usize, usize),
+        kernel: (usize, usize, usize),
+        d: usize,
+        out: &CpuBuf,
+    ) {
+        let (q, k, v) = (q.r(), k.r(), v.r());
+        let mut out = out.w();
+        neighborhood_attention_reference(&q, &k, &v, heads, grid, kernel, d, &mut out);
+    }
 }
 
 #[cfg(test)]
@@ -2272,5 +2350,40 @@ mod tests {
         assert!((gelu_erf(1.0) - 0.841_345).abs() < 1e-5);
         assert!((erf(0.5) - 0.520_499_877_8).abs() < 1e-9);
         assert!((erf(2.5) - 0.999_593_047_7).abs() < 1e-9);
+    }
+}
+
+// ---- ltx decoders ----
+#[cfg(test)]
+mod decoders_tests {
+    use super::*;
+    use ltx_core::rng::Rng;
+
+    #[test]
+    fn na_window_shifts_inward() {
+        // n = 7, k = 3: centred inside, shifted at both ends.
+        assert_eq!(na_window_start(0, 7, 3), (0, 3));
+        assert_eq!(na_window_start(3, 7, 3), (2, 3));
+        assert_eq!(na_window_start(6, 7, 3), (4, 3));
+        // k clamped to n.
+        assert_eq!(na_window_start(1, 2, 5), (0, 2));
+    }
+
+    #[test]
+    fn neighborhood_attention_with_a_full_window_is_dense_attention() {
+        let (heads, grid, d) = (2, (2, 3, 4), 8);
+        let rows = 24;
+        let mut r = Rng::new(3);
+        let (q, k, v) = (r.normal(heads * rows * d), r.normal(heads * rows * d), r.normal(heads * rows * d));
+        let mut a = vec![0f32; rows * heads * d];
+        let mut b = vec![0f32; rows * heads * d];
+        neighborhood_attention_reference(&q, &k, &v, heads, grid, (2, 3, 4), d, &mut a);
+        attention_reference_into(&q, &k, &v, heads, heads, rows, rows, d, false, &mut b);
+        let e = a.iter().zip(&b).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+        assert!(e < 1e-5, "{e}");
+        // A smaller window differs.
+        neighborhood_attention_reference(&q, &k, &v, heads, grid, (1, 3, 3), d, &mut a);
+        let e = a.iter().zip(&b).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+        assert!(e > 1e-3);
     }
 }
