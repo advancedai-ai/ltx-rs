@@ -9,6 +9,7 @@ use ltx_core::{
 };
 use std::path::{Path, PathBuf};
 
+mod decode;
 #[allow(dead_code)]
 mod media;
 mod models;
@@ -123,7 +124,11 @@ enum Cmd {
         /// Stage 2's ladder (distilled | stage2 | N).
         #[arg(long, default_value = "stage2")]
         stage2_sigmas: String,
+        #[command(flatten)]
+        dec: decode::DecoderArgs,
     },
+    /// Decode an `LTX_DUMP` file's video latents with the diffusion decoder.
+    Decode(decode::DecodeArgs),
     /// strobe's chained stream offline: back-to-back clips, each after the
     /// first conditioned on the previous clip's last `--overlap` frames,
     /// stitched into one video with level-matched, crossfaded audio.
@@ -344,16 +349,21 @@ fn main() -> Result<()> {
             cond_strength,
             two_stage,
             stage2_sigmas,
+            dec,
         } => {
             let kind = resolve(run.backend);
             if two_stage {
                 if cond.is_some() {
                     bail!("--two-stage takes no --cond (frame conditions are not ported for it)");
                 }
-                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas))
+                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas, &dec))
             } else {
-                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength))
+                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength, &dec))
             }
+        }
+        Cmd::Decode(a) => {
+            let kind = resolve(a.backend);
+            with_backend!(kind, |be| decode::decode_dump(&be, &a))
         }
         Cmd::Chain {
             run,
