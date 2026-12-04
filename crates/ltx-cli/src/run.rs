@@ -121,7 +121,7 @@ pub enum Recipe {
 
 impl RunArgs {
     /// The full (SFT) transformer's recipe?
-    fn full(&self) -> bool {
+    pub(crate) fn full(&self) -> bool {
         match self.recipe {
             Recipe::Full => true,
             Recipe::Distilled => false,
@@ -134,7 +134,7 @@ impl RunArgs {
     }
 
     /// The ladder for `tokens` packed video tokens (keyframes included).
-    fn schedule(&self, tokens: usize) -> Result<Schedule> {
+    pub(crate) fn schedule(&self, tokens: usize) -> Result<Schedule> {
         if let Some(s) = &self.sigmas {
             if self.steps.is_some() {
                 bail!("--steps and --sigmas both set the ladder: give one");
@@ -153,7 +153,7 @@ impl RunArgs {
     /// The recipe's guidance with the flags applied. The full recipe's STG
     /// block 28 falls back to the last block of a smaller DiT (the tiny
     /// synthetic one).
-    fn scales(&self, layers: usize) -> GuidanceScales {
+    pub(crate) fn scales(&self, layers: usize) -> GuidanceScales {
         let mut g = if self.full() { GuidanceScales::full() } else { GuidanceScales::off() };
         let set = |v: &mut f32, o: Option<f32>| {
             if let Some(x) = o {
@@ -181,7 +181,7 @@ impl RunArgs {
 
     /// Scales, the negative prompt's context (encoded when CFG is on) and a
     /// one-line summary.
-    fn guidance<B: Backend>(&self, be: &B, m: &Loaded<B>) -> Result<(GuidanceScales, Option<TextContext<B>>)> {
+    pub(crate) fn guidance<B: Backend>(&self, be: &B, m: &Loaded<B>) -> Result<(GuidanceScales, Option<TextContext<B>>)> {
         let g = self.scales(m.pipeline.dit.cfg.layers);
         if !g.active() {
             eprintln!("guidance off");
@@ -204,7 +204,7 @@ impl RunArgs {
     }
 
     /// The recipe's 832×480×121, or a canvas the tiny VAE can hold.
-    fn geometry(&self) -> Result<Geometry> {
+    pub(crate) fn geometry(&self) -> Result<Geometry> {
         self.geometry_for(false)
     }
 
@@ -246,6 +246,7 @@ impl RunArgs {
                 encoder,
                 upsampler,
                 transformer_dir: self.transformer_dir.clone(),
+                lora: vec![],
             },
         )?;
         m.pipeline.dit.attn8 = attn8;
@@ -253,13 +254,13 @@ impl RunArgs {
     }
 }
 
-fn path_with(out: &Path, ext: &str) -> PathBuf {
+pub(crate) fn path_with(out: &Path, ext: &str) -> PathBuf {
     let mut p = out.as_os_str().to_owned();
     p.push(ext);
     PathBuf::from(p)
 }
 
-fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, rate: usize) -> Result<()> {
+pub(crate) fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, rate: usize) -> Result<()> {
     let y = path_with(out, ".y4m");
     media::write_y4m(&y, frames.t, frames.w, frames.h, &frames.data, fps.round() as u32)?;
     eprintln!("wrote {} ({} frames {}x{})", y.display(), frames.t, frames.w, frames.h);
@@ -285,7 +286,7 @@ fn tokens(g: &Geometry, conditions: &[FrameCondition]) -> Result<usize> {
     Ok(ConditionPlan::new(g, &c)?.tokens())
 }
 
-fn report(t: &Timings) {
+pub(crate) fn report(t: &Timings) {
     let denoise: f64 = t.steps_s.iter().sum();
     eprintln!(
         "condition encode {:.2}s, denoise {:.2}s ({} steps, {:.2}s/step), decode {:.2}s, audio {:.2}s",

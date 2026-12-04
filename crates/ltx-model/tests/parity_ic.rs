@@ -322,3 +322,38 @@ fn hdr_reflect_pad_guided() {
         }),
     );
 }
+
+/// The released Ingredients IC-LoRA's header (fetched with an HTTP Range
+/// request, no weights): every key maps through
+/// [`ltx_core::lora::ltx_original_to_diffusers`] onto a linear of the
+/// LTX-2.5 DiT manifest with matching shapes (`lora_A [r, in]`, `lora_B
+/// [out, r]`), and the reference downscale factor is in the metadata.
+#[test]
+fn ingredients_header_maps_onto_the_ltx25_dit() {
+    use std::collections::HashMap;
+    let p = path("ic_lora_ingredients_header.json");
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    assert_eq!(v["metadata"]["reference_downscale_factor"], "1");
+    let manifest: HashMap<String, Vec<usize>> = ltx_model::dit::manifest(&LtxDitConfig::ltx25()).into_iter().collect();
+    let tensors = v["tensors"].as_object().unwrap();
+    let shape = |k: &str| -> Vec<usize> {
+        tensors[k]["shape"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect()
+    };
+    let mut modules = 0;
+    for k in tensors.keys() {
+        let Some(m) = k.strip_suffix(".lora_A.weight") else {
+            assert!(k.ends_with(".lora_B.weight"), "{k}: not a LoRA pair key");
+            continue;
+        };
+        let (component, module) = ltx_core::lora::ltx_original_to_diffusers(m).unwrap_or_else(|| panic!("{k}"));
+        assert_eq!(component, "transformer", "{k}");
+        let w = manifest
+            .get(&format!("{module}.weight"))
+            .unwrap_or_else(|| panic!("{k} → {module}: not a weight of the LTX-2.5 DiT"));
+        let (a, b) = (shape(k), shape(&format!("{m}.lora_B.weight")));
+        assert_eq!((b[0], a[1]), (w[0], w[1]), "{module}: LoRA shapes vs weight");
+        assert_eq!(a[0], b[1], "{module}: ranks");
+        modules += 1;
+    }
+    assert_eq!(modules, 480);
+}

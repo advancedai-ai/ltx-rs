@@ -717,4 +717,35 @@ mod tests {
         assert_eq!(w2, vec![1., 2., -1., -2.]);
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    /// `_convert_non_diffusers_ltx2_lora_to_diffusers`: substring renames in
+    /// order (so `audio_patchify_proj` → `audio_proj_in` either way), then
+    /// the leading `adaln_single.` / `audio_adaln_single.`; connector keys
+    /// rename `aggregate_embed`; any other prefix is not LTX's.
+    #[test]
+    fn ltx_original_keys() {
+        let m = |k: &str| ltx_original_to_diffusers(k).map(|(c, k)| (c, k));
+        let t = |k: &str| Some(("transformer", k.to_string()));
+        assert_eq!(m("diffusion_model.patchify_proj.lora_A.weight"), t("proj_in.lora_A.weight"));
+        assert_eq!(m("diffusion_model.audio_patchify_proj.lora_B.weight"), t("audio_proj_in.lora_B.weight"));
+        assert_eq!(m("diffusion_model.adaln_single.linear.lora_A.weight"), t("time_embed.linear.lora_A.weight"));
+        assert_eq!(
+            m("diffusion_model.audio_adaln_single.emb.timestep_embedder.linear_1.lora_A.weight"),
+            t("audio_time_embed.emb.timestep_embedder.linear_1.lora_A.weight")
+        );
+        assert_eq!(m("diffusion_model.audio_prompt_adaln_single.linear.lora_A.weight"), t("audio_prompt_adaln.linear.lora_A.weight"));
+        assert_eq!(
+            m("diffusion_model.av_ca_a2v_gate_adaln_single.linear.lora_A.weight"),
+            t("av_cross_attn_video_a2v_gate.linear.lora_A.weight")
+        );
+        assert_eq!(
+            m("diffusion_model.transformer_blocks.7.attn1.to_out.0.lora_B.weight"),
+            t("transformer_blocks.7.attn1.to_out.0.lora_B.weight")
+        );
+        assert_eq!(
+            m("text_embedding_projection.video_aggregate_embed.lora_A.weight"),
+            Some(("connectors", "video_text_proj_in.lora_A.weight".to_string()))
+        );
+        assert_eq!(m("transformer.proj_in.lora_A.weight"), None);
+    }
 }

@@ -10,6 +10,7 @@ use ltx_core::{
 use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
+mod ic;
 mod media;
 mod models;
 mod run;
@@ -102,6 +103,38 @@ enum Cmd {
         dump: PathBuf,
         #[arg(long, default_value_t = 3)]
         repeat: usize,
+    },
+    /// An IC-LoRA clip (`LTX2InContextPipeline`): reference videos appended
+    /// as clean tokens with their own positions, the LoRA merged at load.
+    Ic {
+        #[command(flatten)]
+        run: run::RunArgs,
+        #[command(flatten)]
+        refs: ic::RefArgs,
+        /// `conditioning_attention_strength`: below 1 masks the generated
+        /// video's attention to (and from) the references.
+        #[arg(long, default_value_t = 1.0)]
+        attention_strength: f32,
+        /// `conditioning_attention_mask`: a grey video (brightness = mask)
+        /// at any size, 8k + 1 frames.
+        #[arg(long)]
+        attention_mask: Option<PathBuf>,
+        /// `motion_speed` (0.2 = the Slow-Motion LoRA's 5× slow motion).
+        #[arg(long, default_value_t = 1.0)]
+        motion_speed: f32,
+        /// Condition frames (an image, a .y4m, or a directory of images).
+        #[arg(long)]
+        cond: Option<PathBuf>,
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        cond_index: isize,
+        #[arg(long, default_value_t = 1.0)]
+        cond_strength: f32,
+    },
+    /// SDR → linear HDR (`LTX2HDRPipeline`, LogC3): writes `<out>.npy`
+    /// (float32 [F, H, W, 3]) and an sRGB `<out>.y4m` preview.
+    Hdr {
+        #[command(flatten)]
+        args: ic::HdrArgs,
     },
     /// One clip from a prompt (optionally conditioned on frames).
     Generate {
@@ -354,6 +387,33 @@ fn main() -> Result<()> {
             } else {
                 with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength))
             }
+        }
+        Cmd::Ic {
+            run,
+            refs,
+            attention_strength,
+            attention_mask,
+            motion_speed,
+            cond,
+            cond_index,
+            cond_strength,
+        } => {
+            let kind = resolve(run.backend);
+            with_backend!(kind, |be| ic::ic(
+                &be,
+                &run,
+                &refs,
+                attention_strength,
+                attention_mask.as_deref(),
+                motion_speed,
+                cond.as_deref(),
+                cond_index,
+                cond_strength
+            ))
+        }
+        Cmd::Hdr { args } => {
+            let kind = resolve(args.backend);
+            with_backend!(kind, |be| ic::hdr(&be, &args))
         }
         Cmd::Chain {
             run,
