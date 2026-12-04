@@ -21,7 +21,9 @@
 use ltx_core::{Error, Result, backend::Backend, rng::Rng};
 
 use crate::decoder::{Decoder, KvCache};
+use crate::image::{ImageProcessor, Patches, Rgb8, prepare_enhance_image};
 use crate::tokenizer::Tokenizer;
+use crate::vision::VisionTower;
 
 /// diffusers `LTX2_5_T2V_DEFAULT_SYSTEM_PROMPT`.
 pub const LTX2_5_T2V_SYSTEM_PROMPT: &str = include_str!("prompts/ltx2_5_t2v.txt");
@@ -291,11 +293,65 @@ pub fn generate_logits<B: Backend>(
     Ok((out, all))
 }
 
-/// The text side of `enhance_prompt` around a decoder.
+/// `<|image>` and `<image|>`, around the expanded placeholders.
+pub const BOI_TOKEN: &str = "<|image>";
+pub const EOI_TOKEN: &str = "<image|>";
+
+/// The processor's `replace_image_token`: each `<|image|>` of `text`
+/// becomes `<|image>` + `<|image|>` × `soft_tokens` + `<image|>`.
+pub fn expand_image_token(text: &str, soft_tokens: usize) -> String {
+    text.replace(IMAGE_TOKEN, &format!("{BOI_TOKEN}{}{EOI_TOKEN}", IMAGE_TOKEN.repeat(soft_tokens)))
+}
+
+/// Input embeddings of the real (unpadded) `ids` with the rows of
+/// `image_id` replaced by `features` `[k, hidden]` in order, and the
+/// per-layer ids (placeholders as `<pad>`), as `Gemma4Model.forward` builds
+/// them.
+pub fn multimodal_embeds<B: Backend>(
+    dec: &Decoder<B>,
+    ids: &[u32],
+    image_id: u32,
+    features: &[f32],
+) -> Result<(Vec<f32>, Vec<u32>)> {
+    let h = dec.cfg.hidden;
+    let n_img = ids.iter().filter(|&&t| t == image_id).count();
+    if n_img * h != features.len() {
+        return Err(Error::Msg(format!(
+            "image features and image tokens do not match: {n_img} tokens, {} features",
+            features.len() / h.max(1)
+        )));
+    }
+    let pad = dec.cfg.pad_id;
+    let ple: Vec<u32> = ids.iter().map(|&t| if t == image_id { pad } else { t }).collect();
+    let mut e = dec.embed(&ple)?;
+    let mut k = 0;
+    for (r, &t) in ids.iter().enumerate() {
+        if t == image_id {
+            e[r * h..][..h].copy_from_slice(&features[k * h..][..h]);
+            k += 1;
+        }
+    }
+    Ok((e, ple))
+}
+
+/// The image side: processor settings, the vision tower and the
+/// placeholder's id.
+pub struct ImageSide<B: Backend> {
+    pub processor: ImageProcessor,
+    pub tower: VisionTower<B>,
+    pub image_id: u32,
+}
+
+/// The text side of `enhance_prompt` around a decoder, with the image side
+/// for I2V.
 pub struct Enhancer<B: Backend> {
     pub tokenizer: Tokenizer,
     pub decoder: Decoder<B>,
+    pub image: Option<ImageSide<B>>,
 }
+
+/// diffusers' `_ENHANCE_IMAGE_LONG_SIDE`.
+pub const ENHANCE_IMAGE_LONG_SIDE: usize = 896;
 
 impl<B: Backend> Enhancer<B> {
     /// T2V enhancement of `prompt` with `system` (default: the LTX-2.5 T2V
@@ -306,6 +362,40 @@ impl<B: Backend> Enhancer<B> {
         let ids = self.tokenizer.encode_raw(&text)?;
         let (ids, pads) = pad_to_alignment(&ids, self.decoder.cfg.pad_id, 8);
         let (new, _) = generate(be, &self.decoder, &ids, pads, None, cfg, &mut |_| {})?;
+        Ok(clean_response(&self.tokenizer.decode(&new, true)?))
+    }
+
+    /// The token ids (padded, and how many pads) and the processed image of
+    /// an I2V enhancement: diffusers' 896 long-side prep, the processor, the
+    /// template with the placeholders expanded.
+    pub fn i2v_inputs(&self, prompt: &str, image: &Rgb8, system: Option<&str>) -> Result<(Vec<u32>, usize, Patches)> {
+        let side = self.image.as_ref().ok_or_else(|| Error::Msg("I2V enhancement needs the vision tower".into()))?;
+        let prepared = prepare_enhance_image(image, ENHANCE_IMAGE_LONG_SIDE);
+        let patches = side.processor.process(&prepared)?;
+        let system = system.unwrap_or(LTX2_5_I2V_SYSTEM_PROMPT);
+        let text = chat_template(system, &user_message(prompt, true), true);
+        let text = expand_image_token(&text, side.processor.soft_tokens(&patches));
+        let ids = self.tokenizer.encode_raw(&text)?;
+        let (ids, pads) = pad_to_alignment(&ids, self.decoder.cfg.pad_id, 8);
+        Ok((ids, pads, patches))
+    }
+
+    /// I2V enhancement: the condition frame through the vision tower, its
+    /// soft tokens in place of the placeholders, `system` defaulting to the
+    /// LTX-2.5 I2V system prompt.
+    pub fn enhance_image(
+        &self,
+        be: &B,
+        prompt: &str,
+        image: &Rgb8,
+        system: Option<&str>,
+        cfg: &GenerationConfig,
+    ) -> Result<String> {
+        let (ids, pads, patches) = self.i2v_inputs(prompt, image, system)?;
+        let side = self.image.as_ref().expect("checked");
+        let feats = side.tower.forward(be, &patches)?;
+        let (e, ple) = multimodal_embeds(&self.decoder, &ids[pads..], side.image_id, &feats.embedded)?;
+        let (new, _) = generate(be, &self.decoder, &ids, pads, Some((&e, &ple)), cfg, &mut |_| {})?;
         Ok(clean_response(&self.tokenizer.decode(&new, true)?))
     }
 }

@@ -50,8 +50,7 @@ State and invariants only; the reasoning is in `docs/design.md`.
   (`tests/parity_upsampler.rs`, `tests/parity_two_stage.rs`); CLI `ltx
   generate --two-stage`. Not ported: the rational resampler / temporal
   upsampler, AdaIN / tone map (off by default), DFR, the CRF
-  re-compression of single-image conditions, the enhancer's vision tower
-  (I2V enhancement; `--enhance-prompt --cond` is refused).
+  re-compression of single-image conditions.
 - `duration_head` (`LTX2DurationHead` + `predict_num_frames`'s rounding,
   `parity_duration_head.rs`): `generate` without `--frames` and with
   `duration_head/` predicts the length from the prompt's connector outputs
@@ -60,7 +59,11 @@ State and invariants only; the reasoning is in `docs/design.md`.
   sliding window, softcap; `enhance` = template, n-gram ban, warpers,
   `clean_response`; `parity_enhancer.rs`: greedy ids exact, logits 2e-6):
   `--enhance-prompt` on `generate` / `chain`, loaded and run before the
-  pipeline.
+  pipeline. With `--cond` the enhancement is I2V (`ltx-text` `image` =
+  diffusers' PIL-bicubic 896 prep + `Gemma4ImageProcessor`'s torchvision
+  uint8 antialias resize, both byte-exact; `vision` = the clipped-linear
+  tower with axial RoPE, 3×3 pooling, `embed_vision`;
+  `parity_enhancer_vision.rs`: features 1e-6, image+text greedy ids exact).
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`

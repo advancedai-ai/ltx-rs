@@ -120,9 +120,10 @@ pub struct RunArgs {
     #[arg(long, default_value = "out")]
     pub out: PathBuf,
     /// Rewrite the prompt(s) with `<model-dir>/prompt_enhancer/` (Gemma 4
-    /// E2B) and `processor/` first, as diffusers'
-    /// `enable_prompt_enhancement=True` (T2V system prompt, greedy,
-    /// no-repeat 5-grams); prints the enhanced prompt.
+    /// E2B, with its vision tower on the first `--cond` frame) and
+    /// `processor/` first, as diffusers' `enable_prompt_enhancement=True`
+    /// (T2V / I2V system prompt, greedy, no-repeat 5-grams); prints the
+    /// enhanced prompt.
     #[arg(long)]
     pub enhance_prompt: bool,
     #[command(flatten)]
@@ -281,20 +282,34 @@ impl RunArgs {
 
     /// With `--enhance-prompt`: these args with the prompt (and `next`, the
     /// chain's later prompts) rewritten by the prompt enhancer, before the
-    /// pipeline loads. `image`: a frame condition, which makes diffusers
-    /// enhance as I2V through the unported vision tower (refused).
-    fn enhanced<B: Backend>(&self, be: &B, image: bool, next: &[String]) -> Result<(RunArgs, Vec<String>)> {
+    /// pipeline loads. `image`: a frame condition, whose first frame makes
+    /// the first prompt's enhancement I2V (diffusers hands the enhancer the
+    /// first condition image).
+    fn enhanced<B: Backend>(&self, be: &B, image: Option<&Path>, next: &[String]) -> Result<(RunArgs, Vec<String>)> {
         if !self.enhance_prompt {
             return Ok((self.clone(), next.to_vec()));
         }
-        if image {
-            bail!(
-                "--enhance-prompt with --cond is I2V enhancement (the condition image through Gemma 4's vision tower), which is not ported"
-            );
-        }
+        let frame = match image {
+            Some(p) => {
+                let (frames, _) = media::read_frames(p)?;
+                let f = frames.into_iter().next().context("the condition has no frames")?;
+                Some(ltx_text::image::Rgb8 {
+                    width: f.width,
+                    height: f.height,
+                    data: f.rgb,
+                })
+            }
+            None => None,
+        };
         let all: Vec<String> = std::iter::once(self.prompt.clone()).chain(next.iter().cloned()).collect();
-        let mut out =
-            crate::enhance::enhance_prompts(be, self.model_dir.as_deref(), self.synthetic, &self.enhance, &all)?;
+        let mut out = crate::enhance::enhance_prompts(
+            be,
+            self.model_dir.as_deref(),
+            self.synthetic,
+            &self.enhance,
+            &all,
+            frame.as_ref(),
+        )?;
         let rest = out.split_off(1);
         let mut a = self.clone();
         a.prompt = out.remove(0);
@@ -383,7 +398,7 @@ fn report(t: &Timings) {
 pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) -> Result<()> {
     // Fail on a bad canvas before loading anything.
     two_stage_half(&a.geometry_for(true)?)?;
-    let (a, _) = a.enhanced(be, false, &[])?;
+    let (a, _) = a.enhanced(be, None, &[])?;
     let a = &a;
     let m = a.load_with(be, false, true)?;
     let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
@@ -426,7 +441,7 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) 
 pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isize, strength: f32) -> Result<()> {
     // Fail on a bad canvas before loading anything.
     a.geometry()?;
-    let (a, _) = a.enhanced(be, cond.is_some(), &[])?;
+    let (a, _) = a.enhanced(be, cond, &[])?;
     let a = &a;
     let conditions = match cond {
         Some(p) => {
@@ -549,7 +564,7 @@ pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next
     let schedule = a.schedule(g.video_tokens())?;
     // diffusers enhances each call's prompt; the chain's continuation
     // conditions are frames, not images, so every clip is T2V enhancement.
-    let (a, next) = a.enhanced(be, false, next)?;
+    let (a, next) = a.enhanced(be, None, next)?;
     let (a, next) = (&a, &next[..]);
     let m = a.load(be, true)?;
     let (scales, negative) = a.guidance(be, &m)?;

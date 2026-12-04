@@ -1,0 +1,3176 @@
+{
+"model.embed_vision.embedding_projection.weight": {
+"dtype": "BF16",
+"shape": [
+1536,
+768
+]
+},
+"model.vision_tower.encoder.layers.0.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.0.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.0.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.0.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.0.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.0.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.0.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.0.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.0.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.0.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.0.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.0.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.0.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.0.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.0.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.1.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.1.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.1.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.1.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.1.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.1.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.1.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.1.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.1.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.1.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.1.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.1.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.1.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.1.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.10.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.10.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.10.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.10.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.10.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.10.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.10.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.10.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.10.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.10.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.10.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.10.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.10.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.10.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.11.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.11.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.11.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.11.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.11.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.11.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.11.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.11.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.11.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.11.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.11.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.11.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.11.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.11.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.12.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.12.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.12.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.12.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.12.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.12.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.12.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.12.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.12.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.12.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.12.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.12.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.12.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.12.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.13.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.13.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.13.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.13.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.13.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.13.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.13.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.13.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.13.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.13.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.13.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.13.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.13.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.13.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.14.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.14.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.14.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.14.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.14.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.14.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.14.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.14.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.14.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.14.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.14.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.14.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.14.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.14.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.15.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.15.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.15.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.15.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.15.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.15.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.15.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.15.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.15.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.15.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.15.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.15.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.15.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.15.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.2.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.2.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.2.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.2.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.2.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.2.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.2.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.2.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.2.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.2.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.2.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.2.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.2.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.2.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.3.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.3.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.3.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.3.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.3.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.3.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.3.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.3.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.3.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.3.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.3.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.3.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.3.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.3.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.4.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.4.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.4.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.4.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.4.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.4.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.4.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.4.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.4.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.4.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.4.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.4.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.4.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.4.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.5.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.5.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.5.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.5.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.5.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.5.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.5.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.5.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.5.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.5.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.5.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.5.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.5.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.5.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.6.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.6.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.6.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.6.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.6.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.6.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.6.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.6.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.6.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.6.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.6.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.6.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.6.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.6.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.7.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.7.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.7.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.7.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.7.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.7.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.7.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.7.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.7.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.7.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.7.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.7.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.7.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.7.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.8.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.8.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.8.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.8.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.8.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.8.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.8.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.8.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.8.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.8.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.8.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.8.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.8.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.8.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.input_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.9.mlp.down_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.down_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.down_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+3072
+]
+},
+"model.vision_tower.encoder.layers.9.mlp.down_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.down_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.gate_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.gate_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.gate_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.9.mlp.gate_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.gate_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.up_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.up_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.up_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+3072,
+768
+]
+},
+"model.vision_tower.encoder.layers.9.mlp.up_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.mlp.up_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.post_attention_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.9.post_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.9.pre_feedforward_layernorm.weight": {
+"dtype": "BF16",
+"shape": [
+768
+]
+},
+"model.vision_tower.encoder.layers.9.self_attn.k_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.9.self_attn.k_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.k_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.k_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.9.self_attn.k_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.k_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.o_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.o_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.o_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.9.self_attn.o_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.o_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.q_norm.weight": {
+"dtype": "BF16",
+"shape": [
+64
+]
+},
+"model.vision_tower.encoder.layers.9.self_attn.q_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.q_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.q_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.9.self_attn.q_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.q_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.v_proj.input_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.v_proj.input_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.v_proj.linear.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.encoder.layers.9.self_attn.v_proj.output_max": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.encoder.layers.9.self_attn.v_proj.output_min": {
+"dtype": "BF16",
+"shape": []
+},
+"model.vision_tower.patch_embedder.input_proj.weight": {
+"dtype": "BF16",
+"shape": [
+768,
+768
+]
+},
+"model.vision_tower.patch_embedder.position_embedding_table": {
+"dtype": "BF16",
+"shape": [
+2,
+10240,
+768
+]
+}
+}

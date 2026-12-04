@@ -3,17 +3,19 @@
 //! `processor/`'s tokenizer, run before anything else loads and dropped
 //! before the pipeline loads.
 //!
-//! I2V enhancement (a frame condition hands diffusers' enhancer the first
-//! condition image and the I2V system prompt) needs Gemma 4's vision tower,
-//! which is not ported: `--enhance-prompt` with `--cond` is refused rather
-//! than silently enhanced as T2V.
+//! With a frame condition (`generate --cond`) the enhancement is I2V, as
+//! diffusers hands the enhancer the first condition image: the frame through
+//! diffusers' 896 prep, Gemma 4's image processor and vision tower, and the
+//! I2V system prompt.
 
 use anyhow::{Context, Result, bail};
 use ltx_core::{Backend, quant::WeightQuant, weights::SafetensorsDir, weights::Synthetic};
 use ltx_text::{
     decoder::{Decoder, DecoderConfig},
-    enhance::{self, Enhancer, GenerationConfig},
+    enhance::{self, Enhancer, GenerationConfig, ImageSide},
+    image::{self, ImageProcessor, Rgb8},
     tokenizer::Tokenizer,
+    vision::{VisionConfig, VisionTower},
 };
 use std::path::Path;
 
@@ -24,7 +26,7 @@ pub struct EnhanceArgs {
     #[arg(long, default_value_t = 600)]
     pub enhance_max_tokens: usize,
     /// The enhancer's system prompt (default diffusers'
-    /// `LTX2_5_T2V_DEFAULT_SYSTEM_PROMPT`).
+    /// `LTX2_5_T2V_DEFAULT_SYSTEM_PROMPT`, or the I2V one with `--cond`).
     #[arg(long)]
     pub enhance_system_prompt: Option<String>,
     /// Sample with the checkpoint's own settings (temperature / top-k /
@@ -68,33 +70,80 @@ fn generation(a: &EnhanceArgs, gen_json: Option<&serde_json::Value>) -> Generati
     g
 }
 
-/// Enhances each prompt in turn (one decoder load).
+/// Byte ids in the tiny vocabulary for the synthetic decoder, with an
+/// image's placeholders expanded around the tiny image token.
+fn synthetic_ids(text: &str, vocab: u32, image: Option<usize>) -> Vec<u32> {
+    let bytes = |t: &str| t.bytes().map(|b| b as u32 % (vocab - 3)).collect::<Vec<u32>>();
+    match (image, text.split_once(enhance::IMAGE_TOKEN)) {
+        (Some(n), Some((pre, post))) => {
+            let mut ids = bytes(pre);
+            ids.push(vocab - 2);
+            ids.extend(std::iter::repeat_n(vocab - 3, n));
+            ids.push(vocab - 1);
+            ids.extend(bytes(post));
+            ids
+        }
+        _ => bytes(text),
+    }
+}
+
+/// Enhances each prompt in turn (one decoder load); with `image`, the first
+/// prompt's enhancement is I2V (diffusers' I2V system prompt unless one is
+/// given).
 pub fn enhance_prompts<B: Backend>(
     be: &B,
     model_dir: Option<&Path>,
     synthetic: bool,
     a: &EnhanceArgs,
     prompts: &[String],
+    image: Option<&Rgb8>,
 ) -> Result<Vec<String>> {
     let t0 = std::time::Instant::now();
     let mut out = Vec::with_capacity(prompts.len());
     if synthetic {
-        // The tiny decoder on synthetic weights over byte ids: the whole
-        // generation path, letters for output.
+        // The tiny decoder (and an unclipped tiny vision tower) on synthetic
+        // weights over byte ids: the whole generation path, letters for
+        // output.
         let cfg = DecoderConfig::tiny();
         let vocab = cfg.vocab as u32;
-        let dec = Decoder::load(be, &Synthetic { seed: 11 }, cfg, WeightQuant::Native)?;
+        let s = Synthetic { seed: 11 };
+        let dec = Decoder::load(be, &s, cfg, WeightQuant::Native)?;
         let g = GenerationConfig {
             max_new_tokens: a.enhance_max_tokens.min(16),
             eos: vec![],
             ..generation(a, None)
         };
-        for p in prompts {
-            let system = a.enhance_system_prompt.as_deref().unwrap_or(enhance::LTX2_5_T2V_SYSTEM_PROMPT);
-            let text = enhance::chat_template(system, &enhance::user_message(p, false), false);
-            let ids: Vec<u32> = text.bytes().map(|b| b as u32 % vocab).collect();
+        for (i, p) in prompts.iter().enumerate() {
+            let img = image.filter(|_| i == 0);
+            let (ids, embeds) = match img {
+                Some(im) => {
+                    let vc = VisionConfig {
+                        clipped: false,
+                        ..VisionConfig::tiny()
+                    };
+                    let tower = VisionTower::load(be, &s, vc)?;
+                    let proc = ImageProcessor {
+                        patch: 4,
+                        max_soft_tokens: 70,
+                        pooling: 3,
+                    };
+                    let patches = proc.process(&image::prepare_enhance_image(im, 64))?;
+                    let feats = tower.forward(be, &patches)?;
+                    let system = a.enhance_system_prompt.as_deref().unwrap_or(enhance::LTX2_5_I2V_SYSTEM_PROMPT);
+                    let text = enhance::chat_template(system, &enhance::user_message(p, true), true);
+                    let ids = synthetic_ids(&text, vocab, Some(feats.tokens));
+                    let (e, ple) = enhance::multimodal_embeds(&dec, &ids, vocab - 3, &feats.embedded)?;
+                    (ids, Some((e, ple)))
+                }
+                None => {
+                    let system = a.enhance_system_prompt.as_deref().unwrap_or(enhance::LTX2_5_T2V_SYSTEM_PROMPT);
+                    let text = enhance::chat_template(system, &enhance::user_message(p, false), false);
+                    (synthetic_ids(&text, vocab, None), None)
+                }
+            };
             let (ids, pads) = enhance::pad_to_alignment(&ids, 0, 8);
-            let (new, _) = enhance::generate(be, &dec, &ids, pads, None, &g, &mut |_| {})?;
+            let emb = embeds.as_ref().map(|(e, p)| (&e[..], &p[..]));
+            let (new, _) = enhance::generate(be, &dec, &ids, pads, emb, &g, &mut |_| {})?;
             let words: String = new.iter().map(|&t| (b'a' + (t % 26) as u8) as char).collect();
             out.push(format!("{p} {words}"));
         }
@@ -119,14 +168,47 @@ pub fn enhance_prompts<B: Backend>(
             .find(|p| p.is_file())
             .context("no processor/tokenizer.json (or tokenizer/tokenizer.json)")?;
         let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
-        let dir = SafetensorsDir::open(&pe).with_context(|| format!("open {}", pe.display()))?;
-        let decoder = Decoder::open(be, dir, cfg, WeightQuant::Native)?;
+        let open = || SafetensorsDir::open(&pe).with_context(|| format!("open {}", pe.display()));
+        let decoder = Decoder::open(be, open()?, cfg, WeightQuant::Native)?;
+        let image_side = match image {
+            Some(_) => {
+                let vc = VisionConfig::from_json(&cfg_json)?;
+                let tower = VisionTower::load(be, &open()?, vc)?;
+                let pc = root.join("processor").join("processor_config.json");
+                let processor = if pc.is_file() {
+                    let v: serde_json::Value = serde_json::from_str(&read(&pc)?).context("processor_config.json")?;
+                    ImageProcessor::from_json(&v)?
+                } else {
+                    ImageProcessor::gemma4()
+                };
+                let image_id = cfg_json
+                    .get("image_token_id")
+                    .and_then(|x| x.as_u64())
+                    .map(|x| x as u32)
+                    .or_else(|| tokenizer.token_id(enhance::IMAGE_TOKEN))
+                    .context("no image token id")?;
+                Some(ImageSide {
+                    processor,
+                    tower,
+                    image_id,
+                })
+            }
+            None => None,
+        };
         eprintln!("prompt enhancer loaded in {:.1}s", t0.elapsed().as_secs_f64());
-        let e = Enhancer { tokenizer, decoder };
+        let e = Enhancer {
+            tokenizer,
+            decoder,
+            image: image_side,
+        };
         let g = generation(a, gen_json.as_ref());
-        for p in prompts {
+        for (i, p) in prompts.iter().enumerate() {
             let t = std::time::Instant::now();
-            out.push(e.enhance(be, p, a.enhance_system_prompt.as_deref(), &g)?);
+            let sys = a.enhance_system_prompt.as_deref();
+            out.push(match image.filter(|_| i == 0) {
+                Some(im) => e.enhance_image(be, p, im, sys, &g)?,
+                None => e.enhance(be, p, sys, &g)?,
+            });
             eprintln!("prompt enhanced in {:.1}s", t.elapsed().as_secs_f64());
         }
     }
