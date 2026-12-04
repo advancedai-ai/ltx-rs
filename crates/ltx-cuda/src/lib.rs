@@ -367,6 +367,9 @@ struct Kernels {
 
     // ---- ltx latent upsampler ----
     add_act: CudaFunction,
+
+    // ---- ltx decoders ----
+    tone_map: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -1038,6 +1041,9 @@ impl Cuda {
 
             // ---- ltx latent upsampler ----
             add_act: get("fw_add_act")?,
+
+            // ---- ltx decoders ----
+            tone_map: get("fw_tone_map")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1532,9 +1538,12 @@ impl Cuda {
             (&k.ltx_space_to_depth, "space_to_depth3d"),
             (&k.ltx_depth_to_space, "depth_to_space3d"),
         ];
+        // ---- ltx decoders ----
+        let decoders: [(&CudaFunction, &'static str); 1] = [(&k.tone_map, "tone map")];
         all.iter()
             .chain(vae.iter())
             .chain(ltx.iter())
+            .chain(decoders.iter())
             .find(|(g, _)| std::ptr::eq(*g, f))
             .map_or("kernel", |(_, n)| n)
     }
@@ -4995,6 +5004,20 @@ impl Backend for Cuda {
             Self::elems(n),
             (256, 1, 1),
             &[Arg::P(self.ptr(x)), Arg::P(self.ptr(r)), Arg::L(n as i64), Arg::I(act_code)],
+        );
+    }
+
+    // ---- ltx decoders ----
+    fn tone_map(&self, x: &CuBuf, n: usize, compression: f32) {
+        assert!(n <= x.len && !x.f32);
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.tone_map,
+            Self::elems(n),
+            (256, 1, 1),
+            &[Arg::P(self.ptr(x)), Arg::L(n as i64), Arg::F(compression * 0.75)],
         );
     }
 }

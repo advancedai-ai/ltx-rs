@@ -12,3 +12,6 @@ pub mod vocoder;
 
 pub mod vae;
 pub mod latent_upsampler;
+
+// ---- ltx decoders ----
+pub mod pipeline_upsample;

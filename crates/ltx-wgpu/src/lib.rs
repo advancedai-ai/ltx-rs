@@ -62,6 +62,8 @@ const HEAD_GATE: &str = include_str!("shaders/head_gate.wgsl");
 const ATTN_WIDE: &str = include_str!("shaders/attn_wide.wgsl");
 // ---- ltx latent upsampler ----
 const ADD_ACT: &str = include_str!("shaders/add_act.wgsl");
+// ---- ltx decoders ----
+const TONE_MAP: &str = include_str!("shaders/tone_map.wgsl");
 
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
@@ -2849,6 +2851,18 @@ impl Backend for Wgpu {
         };
         let p = [n as u32, act_code, 0, 0];
         self.dispatch(&pipe, &p, &[x, r], Self::grid(n.div_ceil(256)));
+    }
+
+    // ---- ltx decoders ----
+    fn tone_map(&self, x: &GBuf, n: usize, compression: f32) {
+        assert!(n <= x.len);
+        assert!((n as u64) * 4 <= self.max_binding_bytes(), "tone_map: {n} elements exceed one binding");
+        if n == 0 {
+            return;
+        }
+        let pipe = self.pipeline("tone_map", || TONE_MAP.to_string());
+        let p = [n as u32, (compression * 0.75).to_bits(), 0, 0];
+        self.dispatch(&pipe, &p, &[x], Self::grid(n.div_ceil(256)));
     }
 }
 

@@ -1866,6 +1866,15 @@ impl Backend for Cpu {
         let r = r.r();
         x.w()[..n].par_iter_mut().zip(&r[..n]).for_each(|(v, rv)| *v = act(a, *v + rv));
     }
+
+    // ---- ltx decoders ----
+    fn tone_map(&self, x: &CpuBuf, n: usize, compression: f32) {
+        let s = compression * 0.75;
+        x.w()[..n].par_iter_mut().for_each(|v| {
+            let sig = 1.0 / (1.0 + (-(4.0 * s * (v.abs() - 1.0))).exp());
+            *v *= 1.0 - 0.8 * s * sig;
+        });
+    }
 }
 
 #[cfg(test)]

@@ -1858,6 +1858,7 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
     text_ops(p, rng);
     conv_gemm_ops(p);
     upsampler_ops(p);
+    decoders_ops(p);
 }
 
 /// conv3d at shapes that take CUDA's im2col + cuBLAS path (cin ≥ 64, ≥ 4096
@@ -2473,4 +2474,26 @@ fn upsampler_modes_model<B: Backend>(p: &mut Pair<'_, B>) {
 /// Every tiny-model case of the decoders work (called from `models`).
 fn decoders_models<B: Backend>(p: &mut Pair<'_, B>) {
     upsampler_modes_model(p);
+}
+
+/// The decoders work's ops (`tone_map`, `neighborhood_attention`), on
+/// their own RNG so the other cases keep their draws.
+fn decoders_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    let (be, cpu) = (p.be, &Cpu);
+    let mut r = Rng::new(0xdec0);
+    for (n, comp) in [(1000, 0.6f32), (257, 1.0), (3, 0.05)] {
+        let x = r.uniform(n, 3.0);
+        let run = |b: &dyn Fn() -> Vec<f32>| b();
+        let got = run(&|| {
+            let g = be.upload(&x);
+            be.tone_map(&g, n, comp);
+            be.download(&g)[..n].to_vec()
+        });
+        let want = run(&|| {
+            let g = cpu.upload(&x);
+            cpu.tone_map(&g, n, comp);
+            cpu.download(&g)[..n].to_vec()
+        });
+        p.record(format!("tone_map {n} compression {comp}"), got, want);
+    }
 }

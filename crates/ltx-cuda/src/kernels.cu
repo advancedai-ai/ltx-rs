@@ -3510,3 +3510,16 @@ extern "C" __global__ void fw_ltx_im2col1d(u64 x_, u64 col_, long mc, long m0, i
         row[m] = (p >= 0 && p < len) ? xc[p] : (unsigned short)0;
     }
 }
+
+// ================================================================ ltx decoders
+// fw_tone_map: in place, x ← x · (1 − 0.8·s·σ(4·s·(|x| − 1))), s = 0.75 ·
+// compression (the latent-upsample pipeline's `tone_map_latents`; the twin
+// of tone_map.wgsl).
+extern "C" __global__ void fw_tone_map(u64 x_, long n, float s) {
+    bf16_t* x = (bf16_t*)x_;
+    const long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float v = ld(x, i);
+    const float sig = 1.0f / (1.0f + expf(-(4.0f * s * (fabsf(v) - 1.0f))));
+    x[i] = bf(v * (1.0f - 0.8f * s * sig));
+}

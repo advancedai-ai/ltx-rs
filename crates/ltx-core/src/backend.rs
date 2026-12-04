@@ -1006,4 +1006,10 @@ pub trait Backend {
     /// In place over `n` elements: `x = act(x + r)` (the latent upsampler's
     /// `ResBlock` tail, `silu(norm2(conv2(·)) + residual)`).
     fn add_act(&self, x: &Self::Buf, r: &Self::Buf, n: usize, act: Act);
+
+    // ---- ltx decoders ----
+    /// In place over `n` elements: the latent-upsample pipeline's tone map
+    /// (`tone_map_latents`), `x ← x · (1 − 0.8·s·σ(4·s·(|x| − 1)))` with `s =
+    /// 0.75 · compression`.
+    fn tone_map(&self, x: &Self::Buf, n: usize, compression: f32);
 }
