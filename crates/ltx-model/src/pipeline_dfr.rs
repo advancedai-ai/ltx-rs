@@ -29,11 +29,12 @@
 //! ([`Rng`]: a seed reproduces a run here, not torch's) or replayed from a
 //! reference run's draws in order (parity).
 //!
-//! Not ported: the prompt enhancer, the duration head (`num_frames` is
-//! required), the CRF re-compression of single-image conditions, batches,
+//! Left to the caller (the CLI has them): the prompt enhancer, the duration
+//! head (`num_frames` is required), the CRF re-compression of single-image
+//! conditions. Not ported: batches,
 //! `timestep_conditioning` VAEs (LTX-2.5's has none). The IC-LoRA of stage
-//! 2 is the caller's: pass the DiT that carries it to
-//! [`Pipeline::dfr_pass_with`].
+//! 2 and the epilogue is the caller's: a [`Detailer`] (or the DiT that
+//! carries it to [`Pipeline::dfr_pass_with`]).
 
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
@@ -67,6 +68,16 @@ impl<B: Backend> LatentResample<B> for LatentUpsampler<B> {
     fn resample(&self, be: &B, x: &Vol<B>) -> Result<Vol<B>> {
         self.forward(be, x)
     }
+}
+
+/// The detailing pass's model (diffusers' recipe loads the ×2 spatial
+/// detailing IC-LoRA at 0.5 after stage 1 and runs stage 2 and the epilogue
+/// with it, stage 1 and the temporal rounds without): the DiT that carries
+/// it and, when the adapter also touches the connectors, the prompt encoded
+/// through them.
+pub struct Detailer<'a, B: Backend> {
+    pub dit: &'a LtxDit<B>,
+    pub ctx: Option<&'a TextContext<B>>,
 }
 
 /// A closure as a [`LatentResample`] (stubs, adapters).
@@ -1393,8 +1404,8 @@ impl<B: Backend> Pipeline<B> {
     /// The composed recipe of diffusers' LTX-2 docs ("Diffusion Fidelity
     /// Rendering"): stage 1 at half the canvas with slots, ×2 spatial
     /// upsample of the video and of the slots, stage 2 at the full canvas
-    /// with the stage-1 latent as reference (on `stage2_dit`, the DiT that
-    /// carries the detailing IC-LoRA, or this pipeline's), `temporal_rounds`
+    /// with the stage-1 latent as reference (on the [`Detailer`] when given,
+    /// else this pipeline's DiT; the epilogue too), `temporal_rounds`
     /// rounds (each needs `temporal`), the optional tiled epilogue at twice
     /// the canvas, then the decode trimmed to the request (frames `2^r ×`).
     /// The audio is stage 1's throughout.
@@ -1405,14 +1416,14 @@ impl<B: Backend> Pipeline<B> {
         ctx: &TextContext<B>,
         spatial: &dyn LatentResample<B>,
         temporal: Option<&dyn LatentResample<B>>,
-        stage2_dit: Option<&LtxDit<B>>,
+        detailer: Option<&Detailer<'_, B>>,
         recipe: &DfrRecipe<'_>,
         noise: &mut Noise,
         on_stage: &mut dyn FnMut(&str),
         on_step: &mut dyn FnMut(),
     ) -> Result<DfrVideo> {
         let out = self.dfr_compose(
-            be, ctx, spatial, temporal, stage2_dit, recipe, noise, on_stage, on_step,
+            be, ctx, spatial, temporal, detailer, recipe, noise, on_stage, on_step,
         )?;
         on_stage("decode");
         let (px, audio) = self.dfr_decode(be, &out, out.requested_frames, true)?;
@@ -1440,13 +1451,15 @@ impl<B: Backend> Pipeline<B> {
         ctx: &TextContext<B>,
         spatial: &dyn LatentResample<B>,
         temporal: Option<&dyn LatentResample<B>>,
-        stage2_dit: Option<&LtxDit<B>>,
+        detailer: Option<&Detailer<'_, B>>,
         recipe: &DfrRecipe<'_>,
         noise: &mut Noise,
         on_stage: &mut dyn FnMut(&str),
         on_step: &mut dyn FnMut(),
     ) -> Result<DfrOutput> {
         let (w, h) = (recipe.width, recipe.height);
+        let dit2 = detailer.map_or(&self.dit, |d| d.dit);
+        let ctx2 = detailer.and_then(|d| d.ctx).unwrap_or(ctx);
         geometry_check(w, h, 2 * self.scr())?;
         if recipe.epilogue {
             geometry_check(2 * w, 2 * h, 4 * self.scr())?;
@@ -1479,8 +1492,8 @@ impl<B: Backend> Pipeline<B> {
         p2.noise_scale = Some(recipe.stage2_sigmas[0]);
         let mut cur = self.dfr_pass_with(
             be,
-            stage2_dit.unwrap_or(&self.dit),
-            ctx,
+            dit2,
+            ctx2,
             &p2,
             noise,
             on_step,
@@ -1554,8 +1567,8 @@ impl<B: Backend> Pipeline<B> {
             pe.video_tiles = Some(&tiles);
             cur = self.dfr_pass_with(
                 be,
-                stage2_dit.unwrap_or(&self.dit),
-                ctx,
+                dit2,
+                ctx2,
                 &pe,
                 noise,
                 on_step,

@@ -33,6 +33,12 @@ pub struct RunArgs {
     /// audio_vae/, vocoder/, connectors/, text_encoder/, tokenizer/).
     #[arg(long)]
     pub model_dir: Option<PathBuf>,
+    /// The release's extra components (`duration_head/`, `prompt_enhancer/`,
+    /// `processor/`, `diffusion_decoder/`, `temporal_latent_upsampler/`) when
+    /// they are not under `--model-dir`; default `<model-dir>/../ltx25-extras`
+    /// when it exists.
+    #[arg(long)]
+    pub extras_dir: Option<PathBuf>,
     /// The tiny configs on synthetic weights: the whole path, no download,
     /// noise for output.
     #[arg(long)]
@@ -308,7 +314,7 @@ impl RunArgs {
         }
         let all: Vec<String> = std::iter::once(self.prompt.clone()).chain(next.iter().cloned()).collect();
         let mut out =
-            crate::enhance::enhance_prompts(be, self.model_dir.as_deref(), self.synthetic, &self.enhance, &all)?;
+            crate::enhance::enhance_prompts(be, self.model_dir.as_deref(), self.extras_dir.as_deref(), self.synthetic, &self.enhance, &all)?;
         let rest = out.split_off(1);
         let mut a = self.clone();
         a.prompt = out.remove(0);
@@ -319,26 +325,32 @@ impl RunArgs {
         self.load_with(be, encoder, false)
     }
 
-    pub(crate) fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
+    /// The [`LoadArgs`] of this run (no LoRA).
+    pub(crate) fn load_args(&self, encoder: bool, upsampler: bool) -> Result<LoadArgs> {
         let quant = match self.weights.as_str() {
             "native" => WeightQuant::Native,
             other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,
         };
-        let attn8: ltx_model::dit::Attn8 =
-            self.attn8.parse().map_err(|e| anyhow::anyhow!("--attn8 {e}"))?;
-        let mut m = models::load(
-            be,
-            &LoadArgs {
-                model_dir: self.model_dir.clone(),
-                synthetic: self.synthetic,
-                quant,
-                audio: !self.no_audio,
-                encoder,
-                upsampler,
-                transformer_dir: self.transformer_dir.clone(),
-                lora: vec![],
-            },
-        )?;
+        Ok(LoadArgs {
+            model_dir: self.model_dir.clone(),
+            extras_dir: self.extras_dir.clone(),
+            synthetic: self.synthetic,
+            quant,
+            audio: !self.no_audio,
+            encoder,
+            upsampler,
+            transformer_dir: self.transformer_dir.clone(),
+            lora: vec![],
+        })
+    }
+
+    pub(crate) fn attn8(&self) -> Result<ltx_model::dit::Attn8> {
+        self.attn8.parse().map_err(|e| anyhow::anyhow!("--attn8 {e}"))
+    }
+
+    pub(crate) fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
+        let attn8 = self.attn8()?;
+        let mut m = models::load(be, &self.load_args(encoder, upsampler)?)?;
         m.pipeline.dit.attn8 = attn8;
         Ok(m)
     }

@@ -3,14 +3,18 @@
 //! compose them): stage 1 at half the canvas with keyframe slots, the ×2
 //! spatial latent upsampler, stage 2 at the full canvas against the stage-1
 //! reference, `--rounds` temporal refine rounds (each doubles frames and
-//! fps), an optional `--epilogue` at twice the canvas, then the decode.
+//! fps; the ×2 `temporal_latent_upsampler/` from the model directory or the
+//! extras tree), an optional `--epilogue` at twice the canvas, then the
+//! decode. `--lora` is the docs' spatial detailing IC-LoRA
+//! (`Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler`, at 0.5 in the
+//! recipe), merged into a second DiT that runs stage 2 and the epilogue.
 
 use crate::media;
 use crate::run::{RunArgs, write_outputs};
 use anyhow::{Context, Result, bail};
 use ltx_core::{Backend, dfr, schedule};
 use ltx_model::pipeline::FrameCondition;
-use ltx_model::pipeline_dfr::{DfrRecipe, InterpolateTemporal, LatentResample, Noise};
+use ltx_model::pipeline_dfr::{DfrRecipe, Detailer, InterpolateTemporal, LatentResample, Noise};
 use std::path::PathBuf;
 
 #[derive(clap::Args, Clone)]
@@ -27,14 +31,21 @@ pub struct DfrArgs {
     #[arg(long)]
     pub cond_strength: Vec<f32>,
     /// Temporal refine rounds (each 2× frames and fps); needs the ×2
-    /// temporal latent upsampler.
+    /// temporal latent upsampler (`temporal_latent_upsampler/` under
+    /// `--model-dir` or `--extras-dir`).
     #[arg(long, default_value_t = 0)]
     pub rounds: usize,
+    /// The detailing IC-LoRA of stage 2 and the epilogue, `FILE[:STRENGTH]`
+    /// (the docs' recipe: `Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-
+    /// Upscaler` at 0.5). Merged at load into a second DiT (twice the DiT's
+    /// memory); stage 1 and the temporal rounds run without it. Repeatable.
+    #[arg(long)]
+    pub lora: Vec<String>,
     /// A third, tiled spatial pass at twice the canvas (multiples of 128).
     #[arg(long)]
     pub epilogue: bool,
     /// Stand in a frame-interpolating stub for the temporal latent upsampler
-    /// (not ported yet): exercises the rounds, not the model's output.
+    /// (tests): exercises the rounds, not the model's output.
     #[arg(long)]
     pub temporal_stub: bool,
     /// Stage 1's ladder (distilled | stage2 | N).
@@ -77,16 +88,7 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
         true => (a.width.unwrap_or(128), a.height.unwrap_or(128), a.frames.unwrap_or(41)),
         false => (a.width.unwrap_or(1216), a.height.unwrap_or(704), a.frames.unwrap_or(121)),
     };
-    let temporal: Option<&dyn LatentResample<B>> = match (d.rounds, d.temporal_stub) {
-        (0, _) => None,
-        (_, true) => {
-            eprintln!("temporal rounds use the interpolating stub, not the temporal latent upsampler");
-            Some(&InterpolateTemporal)
-        }
-        (_, false) => bail!(
-            "--rounds needs the ×2 temporal latent upsampler, which is not ported yet; --temporal-stub runs the path with a frame-interpolating stand-in"
-        ),
-    };
+
     let mut conditions = Vec::new();
     for (i, p) in d.cond.iter().enumerate() {
         let (imgs, _) = media::read_frames(p).with_context(|| format!("--cond {}", p.display()))?;
@@ -109,11 +111,42 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
         ((frames - 1) << d.rounds) + 1,
         a.fps * (1u32 << d.rounds) as f32,
     );
+    let largs = a.load_args(true, true)?;
+    let loaded_temporal = match (d.rounds, d.temporal_stub) {
+        (0, _) | (_, true) => None,
+        (_, false) => Some(crate::models::load_temporal_upsampler(be, &largs)?),
+    };
+    let temporal: Option<&dyn LatentResample<B>> = match (d.rounds, d.temporal_stub) {
+        (0, _) => None,
+        (_, true) => {
+            eprintln!("temporal rounds use the interpolating stub, not the temporal latent upsampler");
+            Some(&InterpolateTemporal)
+        }
+        (_, false) => loaded_temporal.as_ref().map(|t| t as &dyn LatentResample<B>),
+    };
     let m = a.load_with(be, true, true)?;
-    let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
+    let lora: Vec<_> = d.lora.iter().map(|s| crate::ic::file_strength(s)).collect();
+    let detailer = match lora.is_empty() {
+        true => None,
+        false => {
+            let t = std::time::Instant::now();
+            let (mut dit, conn) = crate::models::load_detailer(be, &largs, &lora)?;
+            dit.attn8 = a.attn8()?;
+            eprintln!("detailing DiT (with {} LoRA(s)) loaded in {:.1}s", lora.len(), t.elapsed().as_secs_f64());
+            Some((dit, conn))
+        }
+    };
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
+    // The detailer's connectors (an adapter with a connectors half) encode
+    // the prompt once more for stage 2 and the epilogue.
+    let ctx2 = match detailer.as_ref().and_then(|(_, c)| c.as_ref()) {
+        Some(conn) => Some(m.text.encode_with(be, conn, &a.prompt)?),
+        None => None,
+    };
     eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
+    let det = detailer.as_ref().map(|(dit, _)| Detailer { dit, ctx: ctx2.as_ref() });
+    let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
     let recipe = DfrRecipe {
         width: w,
         height: h,
@@ -135,7 +168,7 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
         &ctx,
         up,
         temporal,
-        None,
+        det.as_ref(),
         &recipe,
         &mut noise,
         &mut |s| {

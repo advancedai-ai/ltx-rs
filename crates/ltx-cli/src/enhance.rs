@@ -72,6 +72,7 @@ fn generation(a: &EnhanceArgs, gen_json: Option<&serde_json::Value>) -> Generati
 pub fn enhance_prompts<B: Backend>(
     be: &B,
     model_dir: Option<&Path>,
+    extras_dir: Option<&Path>,
     synthetic: bool,
     a: &EnhanceArgs,
     prompts: &[String],
@@ -100,10 +101,12 @@ pub fn enhance_prompts<B: Backend>(
         }
     } else {
         let root = model_dir.context("--enhance-prompt needs --model-dir (or --synthetic)")?;
-        let pe = root.join("prompt_enhancer");
-        if !pe.is_dir() {
-            bail!("--enhance-prompt: {} is absent (LTX-2.5's dedicated enhancer)", pe.display());
-        }
+        let Some(pe) = crate::models::component_dir(Some(root), extras_dir, "prompt_enhancer") else {
+            bail!(
+                "--enhance-prompt: no prompt_enhancer/ under {} or the extras tree (--extras-dir; LTX-2.5's dedicated enhancer)",
+                root.display()
+            );
+        };
         let read = |p: &Path| std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()));
         let cfg_json: serde_json::Value = serde_json::from_str(&read(&pe.join("config.json"))?)
             .context("prompt_enhancer/config.json")?;
@@ -115,7 +118,8 @@ pub fn enhance_prompts<B: Backend>(
         let cfg = DecoderConfig::from_json(&cfg_json)?;
         let tok = ["processor", "tokenizer"]
             .iter()
-            .map(|d| root.join(d).join("tokenizer.json"))
+            .filter_map(|d| crate::models::component_dir(Some(root), extras_dir, d))
+            .map(|d| d.join("tokenizer.json"))
             .find(|p| p.is_file())
             .context("no processor/tokenizer.json (or tokenizer/tokenizer.json)")?;
         let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;

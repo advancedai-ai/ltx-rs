@@ -19,7 +19,7 @@ use ltx_model::pipeline_ic::{HdrRequest, IcRequest, PixelMask, Reference, hdr_to
 use std::path::{Path, PathBuf};
 
 /// `FILE[:STRENGTH]` (the last `:` splits when what follows parses).
-fn file_strength(s: &str) -> (PathBuf, f32) {
+pub(crate) fn file_strength(s: &str) -> (PathBuf, f32) {
     if let Some((p, v)) = s.rsplit_once(':') {
         if let Ok(v) = v.parse::<f32>() {
             return (PathBuf::from(p), v);
@@ -143,6 +143,7 @@ pub fn ic<B: Backend>(
         be,
         &LoadArgs {
             model_dir: a.model_dir.clone(),
+            extras_dir: a.extras_dir.clone(),
             synthetic: a.synthetic,
             quant: quant(&a.weights)?,
             audio: !a.no_audio,
@@ -287,6 +288,7 @@ pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
         be,
         &LoadArgs {
             model_dir: a.model_dir.clone(),
+            extras_dir: None,
             synthetic: a.synthetic,
             quant: quant(&a.weights)?,
             audio: false,

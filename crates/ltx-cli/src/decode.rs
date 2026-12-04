@@ -112,6 +112,9 @@ impl DecoderArgs {
         let dir = self
             .diffusion_decoder
             .clone()
+            .or_else(|| {
+                crate::models::component_dir(run.model_dir.as_deref(), run.extras_dir.as_deref(), "diffusion_decoder")
+            })
             .or_else(|| run.model_dir.as_ref().map(|m| m.join("diffusion_decoder")));
         load_decoder(be, dir.as_deref(), run.synthetic)
     }

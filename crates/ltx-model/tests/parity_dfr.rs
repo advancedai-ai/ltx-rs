@@ -10,7 +10,9 @@
 //! and 4 tiles), and the tiled epilogue at twice the canvas (16 tiles,
 //! keyframes rebuilt through RGB). Each stage starts from the *reference's*
 //! previous output, so the errors do not compound; `dfr_compose` then runs
-//! the whole chain from scratch. A second fixture holds stage 1 decoded.
+//! the whole chain from scratch. A second fixture holds stage 1 decoded, a
+//! third one temporal round on the real tiny ×2 temporal latent upsampler
+//! (`fixtures_dfr_temporal.py`).
 
 use ltx_core::{
     Backend,
@@ -486,5 +488,81 @@ fn dfr_decode_stage1() {
         "waveform shape"
     );
     worst = worst.max(rel("waveform", &a.data, &wave));
+    assert!(worst <= TOL, "worst {worst:.3e} > {TOL:e}");
+}
+
+/// One temporal refine round with the real ×2 temporal latent upsampler
+/// (`LatentUpsampler` in `UpsampleMode::Temporal`, the tiny weights of
+/// `fixtures_upsampler_modes.py`) against `fixtures_dfr_temporal.py`: the
+/// reference's stage-2 output in, its round-1 draws replayed.
+#[test]
+fn dfr_temporal_round_real_upsampler() {
+    use ltx_model::latent_upsampler::UpsampleMode;
+    let fx = fixture();
+    let (be, pipe) = (&fx.be, &fx.pipe);
+    let tfx = open("dfr_temporal_tiny.safetensors");
+    let temporal = LatentUpsampler::load(
+        be,
+        LatentUpsamplerConfig::tiny_with(UpsampleMode::Temporal, 3),
+        &open("latent_upsampler_temporal_tiny.safetensors"),
+    )
+    .unwrap();
+    let v = fx.latent("stage2.video");
+    let k = fx.latent("stage2.keyframes");
+    let pos = fx.positions("stage2");
+    let a1 = get(&fx.fx, "stage1.audio").0;
+    let canvas = (v.f - 1) * 8 + 1;
+    let r = TemporalRound {
+        latents: &v,
+        keyframes: &k,
+        keyframe_positions: &pos,
+        audio: &a1,
+        conditions: &fx.conds,
+        width: 128,
+        height: 128,
+        num_frames: canvas,
+        frame_rate: 24.0,
+        source_seconds: Some(canvas as f64 / 24.0),
+        condition_num_frames: Some(41),
+        round_index: 1,
+        sigmas: &TEMPORAL,
+        noise_scale: None,
+        eta: ltx_core::dfr::TEMPORAL_ANCESTRAL_ETA,
+    };
+    let (flat, _) = get(&tfx, "draws");
+    let (lens, _) = get(&tfx, "draw_lengths");
+    let mut draws = Vec::new();
+    let mut off = 0;
+    for l in lens {
+        draws.push(flat[off..off + l as usize].to_vec());
+        off += l as usize;
+    }
+    let mut noise = Noise::replay(draws);
+    let out = pipe
+        .dfr_temporal_round(be, &fx.ctx, &temporal, &r, &mut noise, &mut || {})
+        .unwrap();
+    assert_eq!(noise.remaining(), 0);
+    let layout: BTreeMap<String, serde_json::Value> =
+        serde_json::from_str(&tfx.metadata("layout").expect("layout metadata")).unwrap();
+    let want_pos: Vec<usize> = layout["round1.positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as usize)
+        .collect();
+    assert_eq!(out.keyframe_positions.clone().unwrap_or_default(), want_pos);
+    let raw = |l: &Latent| {
+        let mut l = l.clone();
+        pipe.dfr_denormalize(&mut l);
+        l.data
+    };
+    eprintln!("round 1, real temporal upsampler:");
+    let worst = rel("video", &raw(&out.video), &get(&tfx, "round1.video").0)
+        .max(rel(
+            "keyframes",
+            &raw(out.keyframes.as_ref().unwrap()),
+            &get(&tfx, "round1.keyframes").0,
+        ))
+        .max(rel("audio", &out.audio, &get(&tfx, "round1.audio").0));
     assert!(worst <= TOL, "worst {worst:.3e} > {TOL:e}");
 }

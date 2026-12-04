@@ -144,7 +144,8 @@ fn enhance_prompt_on_the_synthetic_stack() {
 
 /// `ltx dfr`: stage 1 at 64×64 with keyframe slots, stage 2 at 128×128, one
 /// temporal round on the interpolating stub (41 → 81 frames at 48 fps) and
-/// the tiled epilogue at 256×256; rounds without the stub are refused.
+/// the tiled epilogue at 256×256; then a round on the tiny temporal latent
+/// upsampler with a detailing LoRA.
 #[test]
 fn dfr_on_the_synthetic_stack() {
     let dir = std::env::temp_dir().join(format!("ltx-cli-synth-dfr-{}", std::process::id()));
@@ -160,12 +161,15 @@ fn dfr_on_the_synthetic_stack() {
     let head = std::fs::read(dir.join("dfr.y4m")).unwrap();
     let head = String::from_utf8_lossy(&head[..64]);
     assert!(head.contains(" W256 H256 F48:1 "), "{head}");
-    let out = Command::new(env!("CARGO_BIN_EXE_ltx"))
-        .args(["dfr", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--rounds", "1"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("temporal latent upsampler"));
+    // The tiny temporal latent upsampler (synthetic weights) and a
+    // detailing LoRA on a second DiT for stage 2.
+    let lora = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../ltx-model/tests/fixtures/ic_lora_tiny.safetensors");
+    let lora = format!("{}:0.5", lora.display());
+    ltx(
+        &["dfr", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--rounds", "1", "--lora", &lora, "--out", "dfr2"],
+        &dir,
+    );
+    assert_eq!(y4m_frames(&dir.join("dfr2.y4m")), 81);
     let _ = std::fs::remove_dir_all(&dir);
 }
