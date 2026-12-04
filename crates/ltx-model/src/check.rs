@@ -2015,6 +2015,7 @@ fn models<B: Backend>(p: &mut Pair<'_, B>) {
     text_models(p);
     vae_model(p);
     upsampler_model(p);
+    audio_encoder_model(p);
 }
 
 /// The ltx audio ops (`pixel_norm`, `stft_magnitude`, `log_clamp`) on
@@ -2433,4 +2434,29 @@ fn upsampler_model<B: Backend>(p: &mut Pair<'_, B>) {
     let got = run(p.be, &cfg, &src, &x, (t, h, w));
     let want = run(&Cpu, &cfg, &src, &x, (t, h, w));
     p.record("latent upsampler tiny [16, 2, 3, 5] -> x2", got, want);
+}
+
+// ---- ltx audio encoder ----
+
+/// The tiny audio VAE encoder (synthetic weights; stride-2 causal
+/// downsamples with asymmetric zero padding) on a 25-frame mel, against
+/// the CPU.
+fn audio_encoder_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::audio_vae::{AudioEncoder, AudioVaeConfig};
+    use ltx_core::weights::Synthetic;
+    let (be, cpu) = (p.be, &Cpu);
+    let src = Synthetic { seed: 12 };
+    let cfg = AudioVaeConfig::tiny();
+    let t = 25;
+    let mel = Rng::new(9).normal(2 * t * cfg.mel_bins);
+    let eb = AudioEncoder::load(be, cfg.clone(), &src).expect("tiny audio encoder");
+    let ec = AudioEncoder::load(cpu, cfg.clone(), &src).expect("tiny audio encoder");
+    let (yb, l) = eb.moments(be, &be.upload(&mel), t).expect("encode");
+    let (yc, _) = ec.moments(cpu, &cpu.upload(&mel), t).expect("encode");
+    let n = 2 * cfg.latent_channels * l * cfg.latent_mel();
+    p.record(
+        format!("tiny audio VAE encode, {t} mel frames"),
+        be.download(&yb)[..n].to_vec(),
+        cpu.download(&yc)[..n].to_vec(),
+    );
 }
