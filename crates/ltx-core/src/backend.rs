@@ -1006,4 +1006,27 @@ pub trait Backend {
     /// In place over `n` elements: `x = act(x + r)` (the latent upsampler's
     /// `ResBlock` tail, `silu(norm2(conv2(·)) + residual)`).
     fn add_act(&self, x: &Self::Buf, r: &Self::Buf, n: usize, act: Act);
+
+    // ---- ltx ic ----
+    /// Self-attention over `n` tokens under the IC-LoRA reference mask
+    /// ([`crate::ic`]): [`Backend::attention`] (scale `1/√head_dim`, `q` /
+    /// `k` / `v` `[heads, n, d]` with GQA, `out` `[n, heads·d]`) with
+    /// [`crate::ic::bias`] of each pair's tokens added to the scaled score.
+    /// `groups` holds one group per token ([`Backend::upload_u32`]),
+    /// `weights` one f32 weight per token ([`Backend::upload_table`]).
+    /// `head_dim` is a multiple of 4, at most 512.
+    #[allow(clippy::too_many_arguments)]
+    fn attention_grouped(
+        &self,
+        q: &Self::Buf,
+        k: &Self::Buf,
+        v: &Self::Buf,
+        heads: usize,
+        kv_heads: usize,
+        n: usize,
+        head_dim: usize,
+        groups: &Self::Buf,
+        weights: &Self::Buf,
+        out: &Self::Buf,
+    );
 }

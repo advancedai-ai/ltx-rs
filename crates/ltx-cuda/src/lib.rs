@@ -367,6 +367,9 @@ struct Kernels {
 
     // ---- ltx latent upsampler ----
     add_act: CudaFunction,
+
+    // ---- ltx ic ----
+    attn_grouped: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -1038,6 +1041,9 @@ impl Cuda {
 
             // ---- ltx latent upsampler ----
             add_act: get("fw_add_act")?,
+
+            // ---- ltx ic ----
+            attn_grouped: get("fw_attn_grouped")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1517,11 +1523,13 @@ impl Cuda {
             (&k.attn_wide, "attention (wide heads, d <= 512)"),
         ];
         // ---- ltx dit ----
-        let ltx: [(&CudaFunction, &'static str); 3] = [
+        let ltx: [(&CudaFunction, &'static str); 4] = [
             (&k.head_split_rope_heads, "head_split (per-head rope)"),
             (&k.head_gate, "attention head gate"),
             // ---- ltx latent upsampler ----
             (&k.add_act, "add + activation"),
+            // ---- ltx ic ----
+            (&k.attn_grouped, "attention (IC reference mask)"),
         ];
         // ---- ltx vae ----
         let vae: [(&CudaFunction, &'static str); 6] = [
@@ -4995,6 +5003,53 @@ impl Backend for Cuda {
             Self::elems(n),
             (256, 1, 1),
             &[Arg::P(self.ptr(x)), Arg::P(self.ptr(r)), Arg::L(n as i64), Arg::I(act_code)],
+        );
+    }
+
+    // ---- ltx ic ----
+    fn attention_grouped(
+        &self,
+        q: &CuBuf,
+        k: &CuBuf,
+        v: &CuBuf,
+        heads: usize,
+        kv_heads: usize,
+        n: usize,
+        d: usize,
+        groups: &CuBuf,
+        weights: &CuBuf,
+        out: &CuBuf,
+    ) {
+        assert!(d <= 512 && d.is_multiple_of(4) && heads.is_multiple_of(kv_heads));
+        assert!(
+            heads * n * d <= q.len
+                && kv_heads * n * d <= k.len
+                && kv_heads * n * d <= v.len
+                && n * heads * d <= out.len
+                && n <= groups.len
+                && n <= weights.len
+        );
+        assert!(groups.f32 && weights.f32, "attention_grouped: groups / weights must be upload_u32 / upload_table buffers");
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.attn_grouped,
+            (n as u32, heads as u32, 1),
+            (128, 1, 1),
+            &[
+                Arg::P(self.ptr(q)),
+                Arg::P(self.ptr(k)),
+                Arg::P(self.ptr(v)),
+                Arg::P(self.ptr(groups)),
+                Arg::P(self.ptr(weights)),
+                Arg::P(self.ptr(out)),
+                Arg::I(heads as i32),
+                Arg::I(kv_heads as i32),
+                Arg::I(n as i32),
+                Arg::I(d as i32),
+                Arg::F(1.0 / (d as f32).sqrt()),
+            ],
         );
     }
 }

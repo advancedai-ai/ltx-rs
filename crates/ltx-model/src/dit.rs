@@ -639,6 +639,25 @@ pub struct DitInputs<'a, B: Backend> {
     pub pos: &'a Positions<B>,
 }
 
+/// `video_self_attention_mask` in the per-token form of [`ltx_core::ic`]:
+/// one group and one cross-attention weight per video row.
+pub struct VideoSelfMask<B: Backend> {
+    pub groups: B::Buf,
+    pub weights: B::Buf,
+    pub rows: usize,
+}
+
+impl<B: Backend> VideoSelfMask<B> {
+    pub fn new(be: &B, groups: &[u32], weights: &[f32]) -> Self {
+        assert_eq!(groups.len(), weights.len());
+        Self {
+            groups: be.upload_u32(groups),
+            weights: be.upload_table(weights),
+            rows: groups.len(),
+        }
+    }
+}
+
 pub struct LtxDit<B: Backend> {
     pub cfg: LtxDitConfig,
     /// 8-bit attention on the video self-attention (set after load).
@@ -1023,6 +1042,41 @@ impl<B: Backend> LtxDit<B> {
         lin(be, &at.out, &ws.kn, nq, Act::None, out);
     }
 
+    /// The video self-attention under the IC-LoRA reference mask: the
+    /// projections, norms and RoPE of [`LtxDit::attention`], then
+    /// [`Backend::attention_grouped`] (bf16 / 8-bit attention options do not
+    /// apply: the masked call has its own kernel).
+    #[allow(clippy::too_many_arguments)]
+    fn attention_masked(
+        &self,
+        be: &B,
+        at: &Attn<B>,
+        x: &B::Buf,
+        n: usize,
+        rope: &(B::Buf, B::Buf),
+        mask: &VideoSelfMask<B>,
+        ws: &Ws<B>,
+        out: &B::Buf,
+    ) {
+        let (h, hd) = (at.heads, at.head_dim);
+        let inner = h * hd;
+        let eps = self.cfg.norm_eps;
+        lin(be, &at.q, x, n, Act::None, &ws.tq);
+        be.rms_norm(&ws.tq, n, inner, Some(&at.norm_q), Modulation::None, eps, &ws.qn);
+        lin(be, &at.k, x, n, Act::None, &ws.tk);
+        be.rms_norm(&ws.tk, n, inner, Some(&at.norm_k), Modulation::None, eps, &ws.kn);
+        be.head_split_rope_heads(&ws.qn, n, inner, 0, h, hd, &rope.0, &rope.1, hd, &ws.tq);
+        be.head_split_rope_heads(&ws.kn, n, inner, 0, h, hd, &rope.0, &rope.1, hd, &ws.tk);
+        lin(be, &at.v, x, n, Act::None, &ws.tv);
+        be.head_split(&ws.tv, n, inner, 0, h, hd, None, None, &ws.qn);
+        be.attention_grouped(&ws.tq, &ws.tk, &ws.qn, h, h, n, hd, &mask.groups, &mask.weights, &ws.kn);
+        if let Some(g) = &at.gate {
+            lin(be, g, x, n, Act::None, &ws.logits);
+            be.head_gate(&ws.kn, n, h, hd, &ws.logits);
+        }
+        lin(be, &at.out, &ws.kn, n, Act::None, out);
+    }
+
     /// A perturbed self-attention (`LTX2PerturbedAttnProcessor` with every
     /// row perturbed): `out = to_out(gate(to_v(x)))`, the gate logits still
     /// taken from `x`; no Q / K, no attention.
@@ -1063,7 +1117,22 @@ impl<B: Backend> LtxDit<B> {
         inp: &DitInputs<'_, B>,
         layers: usize,
     ) -> (B::Buf, B::Buf, Tables) {
+        self.forward_blocks_masked(be, inp, layers, None)
+    }
+
+    /// [`LtxDit::forward_blocks`] with the video self-attention under the
+    /// IC-LoRA reference mask (`video_self_attention_mask`), when given.
+    pub fn forward_blocks_masked(
+        &self,
+        be: &B,
+        inp: &DitInputs<'_, B>,
+        layers: usize,
+        mask: Option<&VideoSelfMask<B>>,
+    ) -> (B::Buf, B::Buf, Tables) {
         let cfg = &self.cfg;
+        if let Some(m) = mask {
+            assert_eq!(m.rows, inp.pos.video_rows, "one mask entry per video row");
+        }
         let (d, a) = (cfg.inner(), cfg.audio_inner());
         let (nv, na) = (inp.pos.video_rows, inp.pos.audio_rows);
         let (lt, lta) = (inp.text_rows, inp.audio_text_rows);
@@ -1148,6 +1217,8 @@ impl<B: Backend> LtxDit<B> {
             be.rms_norm(&hv, nv, d, None, md(vt, 1, 0), eps, &nvb);
             if stg {
                 self.attention_perturbed(be, &b.attn1, &nvb, nv, &ws, &av);
+            } else if let Some(m) = mask {
+                self.attention_masked(be, &b.attn1, &nvb, nv, &inp.pos.video, m, &ws, &av);
             } else {
                 self.attention(
                     be,
@@ -1272,10 +1343,21 @@ impl<B: Backend> LtxDit<B> {
 
     /// The velocity rows `(video [Nv, out_channels], audio [Na, audio_out_channels])`.
     pub fn forward(&self, be: &B, inp: &DitInputs<'_, B>) -> (B::Buf, B::Buf) {
+        self.forward_masked(be, inp, None)
+    }
+
+    /// [`LtxDit::forward`] with the IC-LoRA reference mask on the video
+    /// self-attention ([`LtxDit::forward_blocks_masked`]).
+    pub fn forward_masked(
+        &self,
+        be: &B,
+        inp: &DitInputs<'_, B>,
+        mask: Option<&VideoSelfMask<B>>,
+    ) -> (B::Buf, B::Buf) {
         let cfg = &self.cfg;
         let (d, a) = (cfg.inner(), cfg.audio_inner());
         let (nv, na) = (inp.pos.video_rows, inp.pos.audio_rows);
-        let (hv, ha, tabs) = self.forward_blocks(be, inp, cfg.layers);
+        let (hv, ha, tabs) = self.forward_blocks_masked(be, inp, cfg.layers, mask);
         let rows = nv.max(na);
         let ones = be.alloc(rows * d.max(a));
         be.fill(&ones, 0, rows * d.max(a), 1.0);

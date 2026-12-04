@@ -8,6 +8,7 @@
 pub mod backend;
 pub mod chain;
 pub mod export;
+pub mod ic;
 pub mod lora;
 pub mod plan;
 pub mod quant;

@@ -62,6 +62,7 @@ const HEAD_GATE: &str = include_str!("shaders/head_gate.wgsl");
 const ATTN_WIDE: &str = include_str!("shaders/attn_wide.wgsl");
 // ---- ltx latent upsampler ----
 const ADD_ACT: &str = include_str!("shaders/add_act.wgsl");
+const ATTN_GROUPED: &str = include_str!("shaders/attn_grouped.wgsl");
 
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
@@ -2849,6 +2850,41 @@ impl Backend for Wgpu {
         };
         let p = [n as u32, act_code, 0, 0];
         self.dispatch(&pipe, &p, &[x, r], Self::grid(n.div_ceil(256)));
+    }
+
+    // ---- ltx ic ----
+    fn attention_grouped(
+        &self,
+        q: &GBuf,
+        k: &GBuf,
+        v: &GBuf,
+        heads: usize,
+        kv_heads: usize,
+        n: usize,
+        d: usize,
+        groups: &GBuf,
+        weights: &GBuf,
+        out: &GBuf,
+    ) {
+        assert!(d <= 512 && d.is_multiple_of(4), "attention_grouped: head_dim {d}");
+        assert!(heads.is_multiple_of(kv_heads));
+        assert!(n as u32 <= MAX_DIM && heads as u32 <= MAX_DIM);
+        assert!(n <= groups.len && n <= weights.len);
+        if n == 0 {
+            return;
+        }
+        let pipe = self.pipeline("attn_grouped", || ATTN_GROUPED.to_string());
+        let p = [
+            heads as u32,
+            (heads / kv_heads) as u32,
+            n as u32,
+            d as u32,
+            (1.0 / (d as f32).sqrt()).to_bits(),
+            0,
+            0,
+            0,
+        ];
+        self.dispatch(&pipe, &p, &[q, k, v, groups, weights, out], (n as u32, heads as u32, 1));
     }
 }
 
