@@ -7,6 +7,7 @@
 
 pub mod backend;
 pub mod chain;
+pub mod dfr;
 pub mod export;
 pub mod lora;
 pub mod plan;
