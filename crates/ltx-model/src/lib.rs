@@ -7,6 +7,7 @@ pub mod dit_rope;
 pub mod connectors;
 pub mod linear;
 pub mod pipeline;
+pub mod pipeline_dfr;
 pub mod audio_vae;
 pub mod vocoder;
 
