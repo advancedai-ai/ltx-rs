@@ -2882,7 +2882,12 @@ impl Backend for Wgpu {
         let n = heads * rows * d;
         assert!(d <= 128, "neighborhood_attention: head dim {d} > 128");
         assert!(n <= q.len && n <= k.len && n <= v.len && n <= out.len);
-        assert!((n as u64) * 4 <= self.max_binding_bytes(), "neighborhood_attention: {n} elements exceed one binding");
+        // The window spans whole frames of keys, so the buffers bind whole
+        // (like `attention`): checked against the device's own limit, not a
+        // forced `max_binding` (the chunked-GEMM test pass).
+        let l = self.device.limits();
+        let dev = (l.max_storage_buffer_binding_size as u64).min(l.max_buffer_size);
+        assert!((n as u64) * 4 <= dev, "neighborhood_attention: {n} elements exceed one binding");
         if n == 0 {
             return;
         }
