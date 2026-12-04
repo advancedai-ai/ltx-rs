@@ -1029,4 +1029,30 @@ pub trait Backend {
         weights: &Self::Buf,
         out: &Self::Buf,
     );
+
+    // ---- ltx decoders ----
+    /// In place over `n` elements: the latent-upsample pipeline's tone map
+    /// (`tone_map_latents`), `x ← x · (1 − 0.8·s·σ(4·s·(|x| − 1)))` with `s =
+    /// 0.75 · compression`.
+    fn tone_map(&self, x: &Self::Buf, n: usize, compression: f32);
+
+    /// 3-D neighborhood attention (NATTEN's `na3d`, the diffusion decoder's
+    /// attention): `q`, `k`, `v` are `[heads, rows, d]` over a `grid = (t,
+    /// h, w)` of rows (row `(ti·h + yi)·w + xi`); a query attends to the
+    /// `kernel` window of keys around it, per axis `start = clamp(i − k/2,
+    /// 0, n − k)` with `k = min(kernel, n)` (shifted inward at the borders,
+    /// so every window holds `k` positions). Softmax scale `1/√d`; `out` is
+    /// `[rows, heads·d]`.
+    #[allow(clippy::too_many_arguments)]
+    fn neighborhood_attention(
+        &self,
+        q: &Self::Buf,
+        k: &Self::Buf,
+        v: &Self::Buf,
+        heads: usize,
+        grid: (usize, usize, usize),
+        kernel: (usize, usize, usize),
+        d: usize,
+        out: &Self::Buf,
+    );
 }

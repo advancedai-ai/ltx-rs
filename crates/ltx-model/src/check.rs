@@ -1859,6 +1859,7 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
     conv_gemm_ops(p);
     upsampler_ops(p);
     ic_ops(p);
+    decoders_ops(p);
 }
 
 /// conv3d at shapes that take CUDA's im2col + cuBLAS path (cin ≥ 64, ≥ 4096
@@ -2017,6 +2018,7 @@ fn models<B: Backend>(p: &mut Pair<'_, B>) {
     vae_model(p);
     upsampler_model(p);
     audio_encoder_model(p);
+    decoders_models(p);
 }
 
 /// The ltx audio ops (`pixel_norm`, `stft_magnitude`, `log_clamp`) on
@@ -2520,5 +2522,115 @@ fn ic_ops<B: Backend>(p: &mut Pair<'_, B>) {
             cpu.download(&o)[..n * heads * d].to_vec()
         };
         p.record(format!("attention_grouped h{heads} kv{kv} n{n} d{d} w{w0}/{w1}"), run(be), want);
+    }
+}
+
+// ---- ltx decoders ----
+/// The latent upsampler's other modes (synthetic weights) against the CPU:
+/// temporal ×2 (the depth-to-space with a dropped first frame), the
+/// rational resampler at 1.5 (the depthwise strided blur), `dims = 2`.
+fn upsampler_modes_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig, UpsampleMode};
+    use crate::vae::Vol;
+    let src = ltx_core::weights::Synthetic { seed: 23 };
+    fn run<B: Backend>(be: &B, cfg: &LatentUpsamplerConfig, src: &dyn ltx_core::weights::WeightSource, x: &[f32], d: (usize, usize, usize)) -> Vec<f32> {
+        let up = LatentUpsampler::load(be, cfg.clone(), src).expect("tiny latent upsampler");
+        let v = Vol {
+            buf: be.upload(x),
+            c: cfg.in_channels,
+            t: d.0,
+            h: d.1,
+            w: d.2,
+        };
+        let y = up.forward(be, &v).expect("upsample");
+        be.download(&y.buf)[..y.len()].to_vec()
+    }
+    for (name, mode, dims) in [
+        ("temporal", UpsampleMode::Temporal, 3),
+        ("rational 1.5", UpsampleMode::Rational { num: 3, den: 2 }, 3),
+        ("dims 2", UpsampleMode::Spatial, 2),
+    ] {
+        let cfg = LatentUpsamplerConfig::tiny_with(mode, dims);
+        let (t, h, w) = (3, 4, 5);
+        let x = Rng::new(29).normal(cfg.in_channels * t * h * w);
+        let got = run(p.be, &cfg, &src, &x, (t, h, w));
+        let want = run(&Cpu, &cfg, &src, &x, (t, h, w));
+        p.record(format!("latent upsampler tiny {name} [16, 3, 4, 5]"), got, want);
+    }
+}
+
+/// The diffusion decoder (synthetic weights) end to end against the CPU:
+/// stages 1–4 (neighbourhood attention, the interleaved RoPE, pixel
+/// shuffles with a dropped frame, the ghost-frame crop) and one stage-5
+/// x0 step on fixed noise.
+fn diffusion_decoder_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::diffusion_decoder::{DiffusionDecoder, DiffusionDecoderConfig};
+    use crate::vae::Vol;
+    let src = ltx_core::weights::Synthetic { seed: 31 };
+    let cfg = DiffusionDecoderConfig::tiny();
+    let (t, h, w) = (2, 3, 3);
+    let z = Rng::new(37).normal(cfg.latent_channels * t * h * w);
+    let (f, ph, pw) = cfg.pixel_dims(t, h, w);
+    let noise = Rng::new(41).normal(cfg.out_channels * f * ph * pw);
+    fn run<B: Backend>(be: &B, cfg: &DiffusionDecoderConfig, src: &dyn ltx_core::weights::WeightSource, z: &[f32], d: (usize, usize, usize), noise: &[f32]) -> Vec<f32> {
+        let dec = DiffusionDecoder::load(be, cfg.clone(), src).expect("tiny diffusion decoder");
+        let v = Vol { buf: be.upload(z), c: cfg.latent_channels, t: d.0, h: d.1, w: d.2 };
+        let y = dec.decode(be, &v, noise, None).expect("diffusion decode");
+        be.download(&y.buf)[..y.len()].to_vec()
+    }
+    let got = run(p.be, &cfg, &src, &z, (t, h, w), &noise);
+    let want = run(&Cpu, &cfg, &src, &z, (t, h, w), &noise);
+    p.record_deep("diffusion decoder tiny [16, 2, 3, 3] -> [3, 9, 48, 48]", got, want, 2.0);
+}
+
+/// Every tiny-model case of the decoders work (called from `models`).
+fn decoders_models<B: Backend>(p: &mut Pair<'_, B>) {
+    upsampler_modes_model(p);
+    diffusion_decoder_model(p);
+}
+
+/// The decoders work's ops (`tone_map`, `neighborhood_attention`), on
+/// their own RNG so the other cases keep their draws.
+fn decoders_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    let (be, cpu) = (p.be, &Cpu);
+    let mut r = Rng::new(0xdec0);
+    for (n, comp) in [(1000, 0.6f32), (257, 1.0), (3, 0.05)] {
+        let x = r.uniform(n, 3.0);
+        let run = |b: &dyn Fn() -> Vec<f32>| b();
+        let got = run(&|| {
+            let g = be.upload(&x);
+            be.tone_map(&g, n, comp);
+            be.download(&g)[..n].to_vec()
+        });
+        let want = run(&|| {
+            let g = cpu.upload(&x);
+            cpu.tone_map(&g, n, comp);
+            cpu.download(&g)[..n].to_vec()
+        });
+        p.record(format!("tone_map {n} compression {comp}"), got, want);
+    }
+    // Windows of one chunk and of several (64 keys per chunk), shifted at
+    // every border, kernels clamped to the grid, head dims 8 to 128.
+    for &(heads, grid, kernel, d) in &[
+        (2usize, (3usize, 5usize, 6usize), (3usize, 3usize, 3usize), 16usize),
+        (1, (4, 7, 9), (3, 5, 5), 64),
+        (3, (2, 3, 4), (3, 7, 7), 8),
+        (2, (2, 4, 4), (1, 3, 3), 128),
+        (2, (5, 8, 8), (3, 7, 7), 96),
+    ] {
+        let rows = grid.0 * grid.1 * grid.2;
+        let (q, k, v) = (r.normal(heads * rows * d), r.normal(heads * rows * d), r.normal(heads * rows * d));
+        let run = |b: &dyn Fn() -> Vec<f32>| b();
+        let got = run(&|| {
+            let o = be.alloc(rows * heads * d);
+            be.neighborhood_attention(&be.upload(&q), &be.upload(&k), &be.upload(&v), heads, grid, kernel, d, &o);
+            be.download(&o)[..rows * heads * d].to_vec()
+        });
+        let want = run(&|| {
+            let o = cpu.alloc(rows * heads * d);
+            cpu.neighborhood_attention(&cpu.upload(&q), &cpu.upload(&k), &cpu.upload(&v), heads, grid, kernel, d, &o);
+            cpu.download(&o)[..rows * heads * d].to_vec()
+        });
+        p.record(format!("neighborhood_attention h{heads} grid {grid:?} kernel {kernel:?} d{d}"), got, want);
     }
 }

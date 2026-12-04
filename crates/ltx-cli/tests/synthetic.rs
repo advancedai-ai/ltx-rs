@@ -54,6 +54,38 @@ fn generate_and_chain_on_the_synthetic_stack() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The diffusion decoder (tiny, synthetic weights) in place of the VAE
+/// decoder, `ltx decode` on the clip's `LTX_DUMP`, and the two-stage
+/// recipe's AdaIN / tone-map options.
+#[test]
+fn diffusion_decode_and_upsample_options_on_the_synthetic_stack() {
+    let dir = std::env::temp_dir().join(format!("ltx-cli-synth-dd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ltx"))
+        .args(["generate", "--synthetic", "--backend", "cpu", "--diffusion-decode", "--prompt", "a fox", "--out", "dd"])
+        .env("LTX_DUMP", dir.join("dump.safetensors"))
+        .current_dir(&dir)
+        .output()
+        .expect("run ltx");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(y4m_frames(&dir.join("dd.y4m")), 17);
+    let head = std::fs::read(dir.join("dd.y4m")).unwrap();
+    assert!(String::from_utf8_lossy(&head[..64]).contains(" W64 H64 "));
+    assert!(wav_samples(&dir.join("dd.wav")) > 0);
+    ltx(&["decode", "--synthetic", "--backend", "cpu", "--dump", "dump.safetensors", "--out", "dec"], &dir);
+    // The same decoder, latents and seed (0 vs the clip's 42: other noise).
+    assert_eq!(y4m_frames(&dir.join("dec.y4m")), 17);
+    ltx(
+        &[
+            "generate", "--synthetic", "--backend", "cpu", "--two-stage", "--adain-factor", "0.5", "--tone-map", "0.5",
+            "--diffusion-decode", "--decode-steps", "2", "--prompt", "a fox", "--out", "two",
+        ],
+        &dir,
+    );
+    assert_eq!(y4m_frames(&dir.join("two.y4m")), 17);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The full transformer's recipe (shifted `--steps` ladder, CFG against the
 /// default negative prompt, STG at the tiny DiT's last block, modality
 /// isolation, rescale) through `generate` and a two-clip `chain`.

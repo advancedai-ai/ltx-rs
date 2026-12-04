@@ -3602,3 +3602,93 @@ extern "C" __global__ void fw_attn_grouped(u64 q_, u64 k_, u64 v_, u64 g_, u64 w
         out[ob + 3] = bf(acc.w * inv);
     }
 }
+
+// ================================================================ ltx decoders
+// fw_tone_map: in place, x ← x · (1 − 0.8·s·σ(4·s·(|x| − 1))), s = 0.75 ·
+// compression (the latent-upsample pipeline's `tone_map_latents`; the twin
+// of tone_map.wgsl).
+extern "C" __global__ void fw_tone_map(u64 x_, long n, float s) {
+    bf16_t* x = (bf16_t*)x_;
+    const long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float v = ld(x, i);
+    const float sig = 1.0f / (1.0f + expf(-(4.0f * s * (fabsf(v) - 1.0f))));
+    x[i] = bf(v * (1.0f - 0.8f * s * sig));
+}
+
+// fw_neighborhood_attention: 3-D neighborhood attention (NATTEN na3d; the
+// twin of neighborhood_attn.wgsl). q / k / v [heads, rows, d] bf16 over a
+// (gt, gh, gw) grid, out [rows, heads·d]. One 64-thread block per (head,
+// query) (block h·rows + i): the query in shared memory, the window's keys in
+// chunks of 64 (one key per thread), shared max / sum per chunk, online
+// softmax; thread c owns output channels c and c + 64 (d ≤ 128). Window per
+// axis: start clamp(i − k/2, 0, n − k), k clamped to n by the host. Plain
+// FMA loops: correctness first, not tuned.
+__device__ __forceinline__ int na_start(int i, int n, int k) {
+    return min(max(i - k / 2, 0), n - k);
+}
+extern "C" __global__ void fw_neighborhood_attention(u64 q_, u64 k_, u64 v_, u64 out_, int rows, int heads, int d,
+                                                     int gt, int gh, int gw, int kt, int kh, int kw, float scale) {
+    const bf16_t *q = (const bf16_t*)q_, *k = (const bf16_t*)k_, *v = (const bf16_t*)v_;
+    bf16_t* out = (bf16_t*)out_;
+    __shared__ float qs[128];
+    __shared__ float pr[64];
+    __shared__ float red[64];
+    __shared__ long krow[64];
+    const long wg = blockIdx.x;
+    if (wg >= (long)rows * heads) return;
+    const int tid = threadIdx.x;
+    const int i = (int)(wg % rows), h = (int)(wg / rows);
+    const int hw = gh * gw;
+    const int t0 = na_start(i / hw, gt, kt), y0 = na_start((i / gw) % gh, gh, kh), x0 = na_start(i % gw, gw, kw);
+    const int nk = kt * kh * kw;
+    const long hb = (long)h * rows;
+    for (int c = tid; c < d; c += 64) qs[c] = ld(q, (hb + i) * d + c);
+    __syncthreads();
+    float m = -3.0e38f, l = 0.0f, acc0 = 0.0f, acc1 = 0.0f;
+    for (int base = 0; base < nk; base += 64) {
+        const int j = base + tid;
+        float s = -3.0e38f;
+        if (j < nk) {
+            const int jx = j % kw, jy = (j / kw) % kh, jt = j / (kw * kh);
+            const long row = ((long)(t0 + jt) * gh + y0 + jy) * gw + x0 + jx;
+            krow[tid] = row;
+            const long kb = (hb + row) * d;
+            float dot = 0.0f;
+            for (int c = 0; c < d; ++c) dot = fmaf(qs[c], ld(k, kb + c), dot);
+            s = dot * scale;
+        }
+        red[tid] = s;
+        __syncthreads();
+        for (int off = 32; off > 0; off >>= 1) {
+            if (tid < off) red[tid] = fmaxf(red[tid], red[tid + off]);
+            __syncthreads();
+        }
+        const float mn = fmaxf(m, red[0]);
+        __syncthreads();
+        const float e = j < nk ? expf(s - mn) : 0.0f;
+        pr[tid] = e;
+        red[tid] = e;
+        __syncthreads();
+        for (int off = 32; off > 0; off >>= 1) {
+            if (tid < off) red[tid] += red[tid + off];
+            __syncthreads();
+        }
+        const float corr = expf(m - mn);
+        l = l * corr + red[0];
+        acc0 *= corr;
+        acc1 *= corr;
+        const int cnt = min(64, nk - base);
+        for (int jj = 0; jj < cnt; ++jj) {
+            const long vb = (hb + krow[jj]) * d;
+            const float pj = pr[jj];
+            if (tid < d) acc0 = fmaf(pj, ld(v, vb + tid), acc0);
+            if (tid + 64 < d) acc1 = fmaf(pj, ld(v, vb + tid + 64), acc1);
+        }
+        m = mn;
+        __syncthreads();
+    }
+    const long ob = ((long)i * heads + h) * d;
+    if (tid < d) out[ob + tid] = bf(acc0 / l);
+    if (tid + 64 < d) out[ob + tid + 64] = bf(acc1 / l);
+}

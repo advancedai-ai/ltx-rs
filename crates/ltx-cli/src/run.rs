@@ -1,5 +1,6 @@
 //! `ltx generate` and `ltx chain`.
 
+use crate::decode::DecoderArgs;
 use crate::media;
 use crate::models::{self, LoadArgs, Loaded};
 use crate::{BackendKind, parse_sigmas};
@@ -394,12 +395,14 @@ pub(crate) fn report(t: &Timings) {
 /// The model card's two-stage recipe: stage 1 at half the canvas with
 /// `--sigmas`, the ×2 latent upsampler, stage 2 at the full canvas with
 /// `stage2_sigmas` (default the card's STAGE_2 tail).
-pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) -> Result<()> {
+pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str, dec: &DecoderArgs) -> Result<()> {
     // Fail on a bad canvas before loading anything.
     two_stage_half(&a.geometry_for(true)?)?;
     let (a, _) = a.enhanced(be, false, &[])?;
     let a = &a;
     let m = a.load_with(be, false, true)?;
+    let uopts = dec.upsample_options()?;
+    let ddec = dec.diffusion_decode.then(|| dec.load(be, a)).transpose()?;
     let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
@@ -430,9 +433,14 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) 
         noise: None,
     };
     let mut t = Timings::default();
-    let out = m
-        .pipeline
-        .generate_two_stage(be, &ctx, up, &req, &stage2, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
+    let on_step = &mut |i, n| eprint!("\rstep {i}/{n}");
+    let out = match &ddec {
+        None => m.pipeline.generate_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?,
+        Some(dd) => {
+            let d = m.pipeline.denoise_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?;
+            diffusion_finish(be, &m, dd, &d, dec, a.seed, &mut t)?
+        }
+    };
     eprintln!();
     report(&t);
     write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
@@ -446,6 +454,7 @@ pub struct CondOpts {
     pub noise_scale: Option<f32>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn generate<B: Backend>(
     be: &B,
     a: &RunArgs,
@@ -453,6 +462,7 @@ pub fn generate<B: Backend>(
     index: isize,
     strength: f32,
     opts: &CondOpts,
+    dec: &DecoderArgs,
 ) -> Result<()> {
     // Fail on a bad canvas before loading anything.
     a.geometry()?;
@@ -470,6 +480,7 @@ pub fn generate<B: Backend>(
         None => vec![],
     };
     let m = a.load(be, !conditions.is_empty())?;
+    let ddec = dec.diffusion_decode.then(|| dec.load(be, a)).transpose()?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
     let g = a.geometry_frames(false, a.predicted_frames(be, &m, &ctx)?)?;
@@ -503,10 +514,40 @@ pub fn generate<B: Backend>(
         extras,
     };
     let mut t = Timings::default();
-    let out = m.pipeline.generate(be, &ctx, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
+    let on_step = &mut |i, n| eprint!("\rstep {i}/{n}");
+    let out = match &ddec {
+        None => m.pipeline.generate(be, &ctx, &req, &mut t, on_step)?,
+        Some(dd) => {
+            let d = m.pipeline.denoise(be, &ctx, &req, &mut t, on_step)?;
+            diffusion_finish(be, &m, dd, &d, dec, a.seed, &mut t)?
+        }
+    };
     eprintln!();
     report(&t);
     write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
+}
+
+/// The video through the diffusion decoder, the audio as usual.
+fn diffusion_finish<B: Backend>(
+    be: &B,
+    m: &Loaded<B>,
+    dd: &ltx_model::diffusion_decoder::DiffusionDecoder<B>,
+    d: &ltx_model::pipeline::Denoised,
+    dec: &DecoderArgs,
+    seed: u64,
+    t: &mut Timings,
+) -> Result<ltx_model::pipeline::Output> {
+    let t0 = std::time::Instant::now();
+    let frames = crate::decode::decode_denoised(be, &m.pipeline, dd, d, &dec.options(seed))?;
+    t.decode_s = t0.elapsed().as_secs_f64();
+    eprintln!("\ndiffusion decode {:.2}s", t.decode_s);
+    let t1 = std::time::Instant::now();
+    let (audio, sample_rate) = match m.pipeline.decode_audio(be, d) {
+        Some((x, r)) => (Some(x), r),
+        None => (None, 0),
+    };
+    t.audio_s = t1.elapsed().as_secs_f64();
+    Ok(ltx_model::pipeline::Output { frames, audio, sample_rate })
 }
 
 /// A clip model over the loaded pipeline; prompts are encoded once each.

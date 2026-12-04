@@ -736,6 +736,25 @@ impl<B: Backend> Pipeline<B> {
         timings: &mut Timings,
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Denoised> {
+        let opts = crate::pipeline_upsample::UpsampleOptions::default();
+        self.denoise_two_stage_with(be, ctx, up, req, stage2, &opts, timings, on_step)
+    }
+
+    /// [`Pipeline::denoise_two_stage`] with the latent-upsample pipeline's
+    /// AdaIN / tone-map options ([`crate::pipeline_upsample`]) applied to
+    /// the upsampled latents.
+    #[allow(clippy::too_many_arguments)]
+    pub fn denoise_two_stage_with(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        up: &LatentUpsampler<B>,
+        req: &Request<'_, B>,
+        stage2: &Stage2,
+        opts: &crate::pipeline_upsample::UpsampleOptions,
+        timings: &mut Timings,
+        on_step: &mut dyn FnMut(usize, usize),
+    ) -> Result<Denoised> {
         let g = &req.geometry;
         let half = two_stage_half(g)?;
         if !req.conditions.is_empty() {
@@ -772,7 +791,7 @@ impl<B: Backend> Pipeline<B> {
         let d1 = self.denoise_from(be, ctx, &r1, &mut rng, None, timings, &mut |i, _| on_step(i, total))?;
 
         let tu = std::time::Instant::now();
-        let video = self.upsample_latents(be, up, &d1)?;
+        let video = self.upsample_latents_with(be, up, &d1, opts)?;
         timings.upsample_s = tu.elapsed().as_secs_f64();
 
         let s1 = req.schedule.steps();
@@ -806,14 +825,27 @@ impl<B: Backend> Pipeline<B> {
     /// Stage 1's normalised packed latents → denormalised `[c, F, H, W]` →
     /// the upsampler → normalised packed `[F·2H·2W, c]`.
     pub fn upsample_latents(&self, be: &B, up: &LatentUpsampler<B>, d: &Denoised) -> Result<Vec<f32>> {
+        self.upsample_latents_with(be, up, d, &crate::pipeline_upsample::UpsampleOptions::default())
+    }
+
+    /// [`Pipeline::upsample_latents`] with AdaIN / tone map after the
+    /// upsampler (on the denormalised latents, as diffusers applies them).
+    pub fn upsample_latents_with(
+        &self,
+        be: &B,
+        up: &LatentUpsampler<B>,
+        d: &Denoised,
+        opts: &crate::pipeline_upsample::UpsampleOptions,
+    ) -> Result<Vec<f32>> {
         let lc = self.dit.cfg.in_channels;
         let (lf, lh, lw) = d.latent;
         let rows = be.upload(&d.latents[..d.base_tokens * lc]);
         let z = be.alloc(lc * d.base_tokens);
         be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
         self.vae.denormalize(be, &z, d.base_tokens);
-        let y = up.forward(
+        let y = crate::pipeline_upsample::upsample(
             be,
+            up,
             &Vol {
                 buf: z,
                 c: lc,
@@ -821,6 +853,7 @@ impl<B: Backend> Pipeline<B> {
                 h: lh,
                 w: lw,
             },
+            opts,
         )?;
         let inner = y.t * y.h * y.w;
         self.vae.normalize(be, &y.buf, inner);
@@ -842,6 +875,23 @@ impl<B: Backend> Pipeline<B> {
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Output> {
         let d = self.denoise_two_stage(be, ctx, up, req, stage2, timings, on_step)?;
+        self.finish(be, &d, req.audio, timings)
+    }
+
+    /// [`Pipeline::generate_two_stage`] with AdaIN / tone-map options.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_two_stage_with(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        up: &LatentUpsampler<B>,
+        req: &Request<'_, B>,
+        stage2: &Stage2,
+        opts: &crate::pipeline_upsample::UpsampleOptions,
+        timings: &mut Timings,
+        on_step: &mut dyn FnMut(usize, usize),
+    ) -> Result<Output> {
+        let d = self.denoise_two_stage_with(be, ctx, up, req, stage2, opts, timings, on_step)?;
         self.finish(be, &d, req.audio, timings)
     }
 

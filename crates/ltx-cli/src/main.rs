@@ -10,6 +10,7 @@ use ltx_core::{
 use std::path::{Path, PathBuf};
 
 mod cond;
+mod decode;
 #[allow(dead_code)]
 mod enhance;
 #[allow(dead_code)]
@@ -172,7 +173,11 @@ enum Cmd {
         /// ladder's first sigma). Below 1 it also scales the fresh video noise.
         #[arg(long)]
         noise_scale: Option<f32>,
+        #[command(flatten)]
+        dec: decode::DecoderArgs,
     },
+    /// Decode an `LTX_DUMP` file's video latents with the diffusion decoder.
+    Decode(decode::DecodeArgs),
     /// strobe's chained stream offline: back-to-back clips, each after the
     /// first conditioned on the previous clip's last `--overlap` frames,
     /// stitched into one video with level-matched, crossfaded audio.
@@ -396,20 +401,21 @@ fn main() -> Result<()> {
             cond_crf,
             cond_audio,
             noise_scale,
+            dec,
         } => {
             let kind = resolve(run.backend);
             if two_stage {
                 if cond.is_some() || cond_audio.is_some() || noise_scale.is_some() {
                     bail!("--two-stage takes no --cond / --cond-audio / --noise-scale (not ported for it)");
                 }
-                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas))
+                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas, &dec))
             } else {
                 let opts = run::CondOpts {
                     crf: cond_crf.unwrap_or(cond::LTX25_IMAGE_CRF),
                     audio: cond_audio,
                     noise_scale,
                 };
-                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength, &opts))
+                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength, &opts, &dec))
             }
         }
         Cmd::Ic {
@@ -437,6 +443,10 @@ fn main() -> Result<()> {
         Cmd::Hdr { args } => {
             let kind = resolve(args.backend);
             with_backend!(kind, |be| ic::hdr(&be, &args))
+        }
+        Cmd::Decode(a) => {
+            let kind = resolve(a.backend);
+            with_backend!(kind, |be| decode::decode_dump(&be, &a))
         }
         Cmd::Chain {
             run,

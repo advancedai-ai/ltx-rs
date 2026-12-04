@@ -370,6 +370,10 @@ struct Kernels {
 
     // ---- ltx ic ----
     attn_grouped: CudaFunction,
+
+    // ---- ltx decoders ----
+    tone_map: CudaFunction,
+    neighborhood_attn: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -1044,6 +1048,10 @@ impl Cuda {
 
             // ---- ltx ic ----
             attn_grouped: get("fw_attn_grouped")?,
+
+            // ---- ltx decoders ----
+            tone_map: get("fw_tone_map")?,
+            neighborhood_attn: get("fw_neighborhood_attention")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1540,9 +1548,15 @@ impl Cuda {
             (&k.ltx_space_to_depth, "space_to_depth3d"),
             (&k.ltx_depth_to_space, "depth_to_space3d"),
         ];
+        // ---- ltx decoders ----
+        let decoders: [(&CudaFunction, &'static str); 2] = [
+            (&k.tone_map, "tone map"),
+            (&k.neighborhood_attn, "neighborhood attention (3-D)"),
+        ];
         all.iter()
             .chain(vae.iter())
             .chain(ltx.iter())
+            .chain(decoders.iter())
             .find(|(g, _)| std::ptr::eq(*g, f))
             .map_or("kernel", |(_, n)| n)
     }
@@ -5048,6 +5062,63 @@ impl Backend for Cuda {
                 Arg::I(kv_heads as i32),
                 Arg::I(n as i32),
                 Arg::I(d as i32),
+                Arg::F(1.0 / (d as f32).sqrt()),
+            ],
+        );
+    }
+
+    // ---- ltx decoders ----
+    fn tone_map(&self, x: &CuBuf, n: usize, compression: f32) {
+        assert!(n <= x.len && !x.f32);
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.tone_map,
+            Self::elems(n),
+            (256, 1, 1),
+            &[Arg::P(self.ptr(x)), Arg::L(n as i64), Arg::F(compression * 0.75)],
+        );
+    }
+
+    fn neighborhood_attention(
+        &self,
+        q: &CuBuf,
+        k: &CuBuf,
+        v: &CuBuf,
+        heads: usize,
+        grid: (usize, usize, usize),
+        kernel: (usize, usize, usize),
+        d: usize,
+        out: &CuBuf,
+    ) {
+        let (gt, gh, gw) = grid;
+        let rows = gt * gh * gw;
+        let n = heads * rows * d;
+        assert!(d <= 128, "neighborhood_attention: head dim {d} > 128");
+        assert!(n <= q.len && n <= k.len && n <= v.len && n <= out.len);
+        assert!(!q.f32 && !k.f32 && !v.f32 && !out.f32);
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.neighborhood_attn,
+            ((rows * heads) as u32, 1, 1),
+            (64, 1, 1),
+            &[
+                Arg::P(self.ptr(q)),
+                Arg::P(self.ptr(k)),
+                Arg::P(self.ptr(v)),
+                Arg::P(self.ptr(out)),
+                Arg::I(rows as i32),
+                Arg::I(heads as i32),
+                Arg::I(d as i32),
+                Arg::I(gt as i32),
+                Arg::I(gh as i32),
+                Arg::I(gw as i32),
+                Arg::I(kernel.0.min(gt) as i32),
+                Arg::I(kernel.1.min(gh) as i32),
+                Arg::I(kernel.2.min(gw) as i32),
                 Arg::F(1.0 / (d as f32).sqrt()),
             ],
         );

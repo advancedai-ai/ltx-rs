@@ -63,6 +63,9 @@ const ATTN_WIDE: &str = include_str!("shaders/attn_wide.wgsl");
 // ---- ltx latent upsampler ----
 const ADD_ACT: &str = include_str!("shaders/add_act.wgsl");
 const ATTN_GROUPED: &str = include_str!("shaders/attn_grouped.wgsl");
+// ---- ltx decoders ----
+const TONE_MAP: &str = include_str!("shaders/tone_map.wgsl");
+const NEIGHBORHOOD_ATTN: &str = include_str!("shaders/neighborhood_attn.wgsl");
 
 /// Token-sized GEMMs only take the f16-math path (activations of small
 /// projections can exceed f16's range).
@@ -2885,6 +2888,61 @@ impl Backend for Wgpu {
             0,
         ];
         self.dispatch(&pipe, &p, &[q, k, v, groups, weights, out], (n as u32, heads as u32, 1));
+    }
+
+    // ---- ltx decoders ----
+    fn tone_map(&self, x: &GBuf, n: usize, compression: f32) {
+        assert!(n <= x.len);
+        assert!((n as u64) * 4 <= self.max_binding_bytes(), "tone_map: {n} elements exceed one binding");
+        if n == 0 {
+            return;
+        }
+        let pipe = self.pipeline("tone_map", || TONE_MAP.to_string());
+        let p = [n as u32, (compression * 0.75).to_bits(), 0, 0];
+        self.dispatch(&pipe, &p, &[x], Self::grid(n.div_ceil(256)));
+    }
+
+    fn neighborhood_attention(
+        &self,
+        q: &GBuf,
+        k: &GBuf,
+        v: &GBuf,
+        heads: usize,
+        grid: (usize, usize, usize),
+        kernel: (usize, usize, usize),
+        d: usize,
+        out: &GBuf,
+    ) {
+        let (gt, gh, gw) = grid;
+        let rows = gt * gh * gw;
+        let n = heads * rows * d;
+        assert!(d <= 128, "neighborhood_attention: head dim {d} > 128");
+        assert!(n <= q.len && n <= k.len && n <= v.len && n <= out.len);
+        // The window spans whole frames of keys, so the buffers bind whole
+        // (like `attention`): checked against the device's own limit, not a
+        // forced `max_binding` (the chunked-GEMM test pass).
+        let l = self.device.limits();
+        let dev = (l.max_storage_buffer_binding_size as u64).min(l.max_buffer_size);
+        assert!((n as u64) * 4 <= dev, "neighborhood_attention: {n} elements exceed one binding");
+        if n == 0 {
+            return;
+        }
+        let pipe = self.pipeline("neighborhood_attn", || NEIGHBORHOOD_ATTN.to_string());
+        let p = [
+            rows as u32,
+            heads as u32,
+            d as u32,
+            gt as u32,
+            gh as u32,
+            gw as u32,
+            kernel.0.min(gt) as u32,
+            kernel.1.min(gh) as u32,
+            kernel.2.min(gw) as u32,
+            (1.0 / (d as f32).sqrt()).to_bits(),
+            0,
+            0,
+        ];
+        self.dispatch(&pipe, &p, &[q, k, v, out], Self::grid(rows * heads));
     }
 }
 
