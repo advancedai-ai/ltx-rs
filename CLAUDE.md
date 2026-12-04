@@ -72,7 +72,11 @@ State and invariants only; the reasoning is in `docs/design.md`.
   sliding window, softcap; `enhance` = template, n-gram ban, warpers,
   `clean_response`; `parity_enhancer.rs`: greedy ids exact, logits 2e-6):
   `--enhance-prompt` on `generate` / `chain`, loaded and run before the
-  pipeline.
+  pipeline. With `--cond` the enhancement is I2V (`ltx-text` `image` =
+  diffusers' PIL-bicubic 896 prep + `Gemma4ImageProcessor`'s torchvision
+  uint8 antialias resize, both byte-exact; `vision` = the clipped-linear
+  tower with axial RoPE, 3×3 pooling, `embed_vision`;
+  `parity_enhancer_vision.rs`: features 1e-6, image+text greedy ids exact).
 - DFR (`ltx_core::dfr` = `dfr_layout.py`, bit-exact in
   `tests/dfr_layout.rs`; `pipeline_dfr` = `LTX2DFRPipeline` +
   `LTX2DFRTemporalRefinePipeline` + the docs' recipe, `dfr_compose`):

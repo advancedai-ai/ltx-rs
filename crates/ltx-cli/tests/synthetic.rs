@@ -111,7 +111,7 @@ fn guided_full_recipe_on_the_synthetic_stack() {
 
 /// `--enhance-prompt` on the tiny decoder: `generate` and a two-prompt
 /// `chain` print one enhanced prompt per prompt and still render; a frame
-/// condition (I2V enhancement, vision tower unported) is refused.
+/// condition enhances through the tiny vision tower (I2V).
 #[test]
 fn enhance_prompt_on_the_synthetic_stack() {
     let dir = std::env::temp_dir().join(format!("ltx-cli-enh-{}", std::process::id()));
@@ -135,10 +135,15 @@ fn enhance_prompt_on_the_synthetic_stack() {
         "a fox", "--next-prompt", "a dog", "--out", "chain",
     ]);
     assert_eq!(enhanced(&o), 2);
-    std::fs::write(dir.join("c.y4m"), b"").unwrap();
-    let o = run(&["generate", "--synthetic", "--backend", "cpu", "--enhance-prompt", "--cond", "c.y4m", "--prompt", "a fox"]);
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("vision tower"));
+    // I2V enhancement from a frame condition.
+    let mut im = image::RgbImage::new(40, 24);
+    for (x, y, p) in im.enumerate_pixels_mut() {
+        *p = image::Rgb([(x * 6) as u8, (y * 10) as u8, 128]);
+    }
+    im.save(dir.join("c.png")).unwrap();
+    let o = run(&["generate", "--synthetic", "--backend", "cpu", "--enhance-prompt", "--cond", "c.png", "--prompt", "a fox", "--out", "i2v"]);
+    assert_eq!(enhanced(&o), 1);
+    assert_eq!(y4m_frames(&dir.join("i2v.y4m")), 17);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

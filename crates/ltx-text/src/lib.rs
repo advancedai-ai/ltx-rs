@@ -4,6 +4,8 @@
 
 pub mod decoder;
 pub mod enhance;
+pub mod image;
+pub mod vision;
 pub mod gemma;
 pub mod tokenizer;
 
