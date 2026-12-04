@@ -7,13 +7,14 @@ use anyhow::{Context, Result, bail};
 use ltx_core::{
     Backend,
     chain::{ChainConfig, ChainStats, Clip, ClipModel, Clock, Frames, run_chain},
-    plan::{Condition, ConditionPlan, Geometry},
+    plan::{Condition, ConditionPlan, Geometry, VAE_TEMPORAL},
     quant::WeightQuant,
     schedule::{FULL_STEPS, Schedule},
     stitch::{Audio, ClipAudioStitcher},
 };
 use ltx_model::{
     connectors::TextContext,
+    duration_head::DurationBounds,
     pipeline::{
         DEFAULT_NEGATIVE_PROMPT, Extras, FrameCondition, Guidance, GuidanceScales, Request, Stage2, Timings,
         two_stage_half,
@@ -46,9 +47,17 @@ pub struct RunArgs {
     pub width: Option<usize>,
     #[arg(long)]
     pub height: Option<usize>,
-    /// Pixel frames, 8k + 1.
+    /// Pixel frames, 8k + 1. Omitted with a checkpoint that has
+    /// `duration_head/` (`generate`): predicted from the prompt, as
+    /// diffusers' pipelines do without `num_frames`.
     #[arg(long)]
     pub frames: Option<usize>,
+    /// Lower bound of the predicted duration (seconds; no `--frames`).
+    #[arg(long, default_value_t = 1.0)]
+    pub min_seconds: f64,
+    /// Upper bound of the predicted duration (seconds; no `--frames`).
+    #[arg(long, default_value_t = 20.0)]
+    pub max_seconds: f64,
     #[arg(long, default_value_t = 24.0)]
     pub fps: f32,
     /// The distilled recipe's ladder: distilled | stage2 | N (unshifted
@@ -115,6 +124,14 @@ pub struct RunArgs {
     /// Writes `<out>.y4m` and `<out>.wav`.
     #[arg(long, default_value = "out")]
     pub out: PathBuf,
+    /// Rewrite the prompt(s) with `<model-dir>/prompt_enhancer/` (Gemma 4
+    /// E2B) and `processor/` first, as diffusers'
+    /// `enable_prompt_enhancement=True` (T2V system prompt, greedy,
+    /// no-repeat 5-grams); prints the enhanced prompt.
+    #[arg(long)]
+    pub enhance_prompt: bool,
+    #[command(flatten)]
+    pub enhance: crate::enhance::EnhanceArgs,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum, PartialEq, Debug)]
@@ -216,6 +233,12 @@ impl RunArgs {
     /// With `two_stage`, the model card's two-stage canvas 896×512 (stage 1
     /// at 448×256), or 128×128 on the tiny stack.
     fn geometry_for(&self, two_stage: bool) -> Result<Geometry> {
+        self.geometry_frames(two_stage, None)
+    }
+
+    /// [`RunArgs::geometry_for`] with `predicted` frames (the duration
+    /// head's) when `--frames` is absent.
+    fn geometry_frames(&self, two_stage: bool, predicted: Option<usize>) -> Result<Geometry> {
         let (w, h, f) = match (self.synthetic, two_stage) {
             (true, false) => (64, 64, 17),
             (true, true) => (128, 128, 17),
@@ -225,7 +248,7 @@ impl RunArgs {
         Ok(Geometry::new(
             self.width.unwrap_or(w),
             self.height.unwrap_or(h),
-            self.frames.unwrap_or(f),
+            self.frames.or(predicted).unwrap_or(f),
             self.fps,
         )?)
     }
@@ -236,6 +259,59 @@ impl RunArgs {
             motion_speed: self.motion_speed,
             ..Extras::default()
         }
+    }
+
+    /// The duration head's frame count when `--frames` is absent and the
+    /// checkpoint has one (diffusers' `auto_duration`), from the positive
+    /// prompt's connector outputs.
+    fn predicted_frames<B: Backend>(&self, be: &B, m: &Loaded<B>, ctx: &TextContext<B>) -> Result<Option<usize>> {
+        let bounds = DurationBounds {
+            min_seconds: self.min_seconds,
+            max_seconds: self.max_seconds,
+            ..DurationBounds::new(self.fps as f64, VAE_TEMPORAL)
+        };
+        bounds.validate()?;
+        let (None, Some(head)) = (self.frames, m.duration.as_ref()) else {
+            return Ok(None);
+        };
+        let s = head.predict_frames(be, ctx, &bounds)?;
+        if s.off_grid_bounds {
+            eprintln!(
+                "duration bounds [{:.2}s, {:.2}s] at {:.2} fps admit no frame count on the 8k + 1 grid; using the nearest",
+                bounds.min_seconds, bounds.max_seconds, bounds.fps
+            );
+        }
+        eprintln!(
+            "duration head: {:.2}s{} -> {} frames ({:.2}s at {} fps)",
+            s.seconds,
+            if s.clamped { " (clamped)" } else { "" },
+            s.frames,
+            s.frames as f64 / bounds.fps,
+            self.fps
+        );
+        Ok(Some(s.frames))
+    }
+
+    /// With `--enhance-prompt`: these args with the prompt (and `next`, the
+    /// chain's later prompts) rewritten by the prompt enhancer, before the
+    /// pipeline loads. `image`: a frame condition, which makes diffusers
+    /// enhance as I2V through the unported vision tower (refused).
+    fn enhanced<B: Backend>(&self, be: &B, image: bool, next: &[String]) -> Result<(RunArgs, Vec<String>)> {
+        if !self.enhance_prompt {
+            return Ok((self.clone(), next.to_vec()));
+        }
+        if image {
+            bail!(
+                "--enhance-prompt with --cond is I2V enhancement (the condition image through Gemma 4's vision tower), which is not ported"
+            );
+        }
+        let all: Vec<String> = std::iter::once(self.prompt.clone()).chain(next.iter().cloned()).collect();
+        let mut out =
+            crate::enhance::enhance_prompts(be, self.model_dir.as_deref(), self.synthetic, &self.enhance, &all)?;
+        let rest = out.split_off(1);
+        let mut a = self.clone();
+        a.prompt = out.remove(0);
+        Ok((a, rest))
     }
 
     fn load<B: Backend>(&self, be: &B, encoder: bool) -> Result<Loaded<B>> {
@@ -318,17 +394,21 @@ fn report(t: &Timings) {
 /// `--sigmas`, the ×2 latent upsampler, stage 2 at the full canvas with
 /// `stage2_sigmas` (default the card's STAGE_2 tail).
 pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) -> Result<()> {
-    let g = a.geometry_for(true)?;
-    let half = two_stage_half(&g)?;
-    eprintln!(
-        "two-stage: stage 1 at {}x{}, stage 2 at {}x{}",
-        half.width, half.height, g.width, g.height
-    );
+    // Fail on a bad canvas before loading anything.
+    two_stage_half(&a.geometry_for(true)?)?;
+    let (a, _) = a.enhanced(be, false, &[])?;
+    let a = &a;
     let m = a.load_with(be, false, true)?;
     let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
     eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
+    let g = a.geometry_frames(true, a.predicted_frames(be, &m, &ctx)?)?;
+    let half = two_stage_half(&g)?;
+    eprintln!(
+        "two-stage: stage 1 at {}x{}, stage 2 at {}x{}",
+        half.width, half.height, g.width, g.height
+    );
     let (scales, neg) = a.guidance(be, &m)?;
     let req = Request {
         geometry: g,
@@ -373,7 +453,10 @@ pub fn generate<B: Backend>(
     strength: f32,
     opts: &CondOpts,
 ) -> Result<()> {
-    let g = a.geometry()?;
+    // Fail on a bad canvas before loading anything.
+    a.geometry()?;
+    let (a, _) = a.enhanced(be, cond.is_some(), &[])?;
+    let a = &a;
     let conditions = match cond {
         Some(p) => {
             let (imgs, _) = media::read_frames(p)?;
@@ -385,11 +468,12 @@ pub fn generate<B: Backend>(
         }
         None => vec![],
     };
-    let tokens = tokens(&g, &conditions)?;
-    let schedule = a.schedule(tokens)?;
     let m = a.load(be, !conditions.is_empty())?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
+    let g = a.geometry_frames(false, a.predicted_frames(be, &m, &ctx)?)?;
+    let tokens = tokens(&g, &conditions)?;
+    let schedule = a.schedule(tokens)?;
     let (scales, neg) = a.guidance(be, &m)?;
     eprintln!("prompt encoded in {:.2}s; {} steps", t0.elapsed().as_secs_f64(), schedule.steps());
     let mut extras = a.extras();
@@ -506,6 +590,10 @@ pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next
     }
     // Continuations condition at index 0: no appended tokens.
     let schedule = a.schedule(g.video_tokens())?;
+    // diffusers enhances each call's prompt; the chain's continuation
+    // conditions are frames, not images, so every clip is T2V enhancement.
+    let (a, next) = a.enhanced(be, false, next)?;
+    let (a, next) = (&a, &next[..]);
     let m = a.load(be, true)?;
     let (scales, negative) = a.guidance(be, &m)?;
     let mut model = PipelineClips {

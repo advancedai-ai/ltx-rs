@@ -13,3 +13,4 @@ pub mod vocoder;
 
 pub mod vae;
 pub mod latent_upsampler;
+pub mod duration_head;

@@ -50,8 +50,8 @@ State and invariants only; the reasoning is in `docs/design.md`.
   STAGE_2 tail's first sigma; unconditioned only) are matched too
   (`tests/parity_upsampler.rs`, `tests/parity_two_stage.rs`); CLI `ltx
   generate --two-stage`. Not ported: the rational resampler / temporal
-  upsampler, AdaIN / tone map (off by default), DFR, the prompt enhancer,
-  the duration head.
+  upsampler, AdaIN / tone map (off by default), DFR, the enhancer's vision
+  tower (I2V enhancement; `--enhance-prompt --cond` is refused).
 - Conditioning inputs (`Request.extras`, `parity_pipeline_cond.rs`):
   `motion_speed` (RoPE time at `fps / motion_speed` for the grid and the
   keyframes; audio length at playback fps), `noise_scale` (default σ₀),
@@ -64,6 +64,15 @@ State and invariants only; the reasoning is in `docs/design.md`.
   with swscale bilinear + x264 slice threads, byte-identical to PyAV's
   `apply_image_conditioning_crf` on the same machine (the slice count, and
   so the bytes, follow the core count in both).
+- `duration_head` (`LTX2DurationHead` + `predict_num_frames`'s rounding,
+  `parity_duration_head.rs`): `generate` without `--frames` and with
+  `duration_head/` predicts the length from the prompt's connector outputs
+  (`--min-seconds` / `--max-seconds`). The prompt enhancer's text path
+  (`ltx-text` `decoder` = Gemma 4 E2B with KV cache, PLE, KV sharing,
+  sliding window, softcap; `enhance` = template, n-gram ban, warpers,
+  `clean_response`; `parity_enhancer.rs`: greedy ids exact, logits 2e-6):
+  `--enhance-prompt` on `generate` / `chain`, loaded and run before the
+  pipeline.
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`

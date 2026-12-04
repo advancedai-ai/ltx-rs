@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod cond;
 #[allow(dead_code)]
+mod enhance;
 mod media;
 mod models;
 mod run;
