@@ -16,7 +16,7 @@ appended keyframes and slots, and a scaled IC-LoRA reference), and the audio
 window on random packed audio.
 
 Versions behind the committed file: torch 2.15.0+cpu, diffusers 0.43.0, Pillow (for
-the LANCZOS stretch of `rebuild_epilogue_keyframes`) 12.x
+the LANCZOS stretch of `rebuild_epilogue_keyframes`) 13.0.0
 (also in the file).
 
     /tmp/claude-0/venv/bin/python scripts/reference/fixtures_dfr_layout.py
