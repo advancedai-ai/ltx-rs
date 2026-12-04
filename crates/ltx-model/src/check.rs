@@ -2015,6 +2015,7 @@ fn models<B: Backend>(p: &mut Pair<'_, B>) {
     text_models(p);
     vae_model(p);
     upsampler_model(p);
+    decoders_models(p);
 }
 
 /// The ltx audio ops (`pixel_norm`, `stft_magnitude`, `log_clamp`) on
@@ -2433,4 +2434,43 @@ fn upsampler_model<B: Backend>(p: &mut Pair<'_, B>) {
     let got = run(p.be, &cfg, &src, &x, (t, h, w));
     let want = run(&Cpu, &cfg, &src, &x, (t, h, w));
     p.record("latent upsampler tiny [16, 2, 3, 5] -> x2", got, want);
+}
+
+// ---- ltx decoders ----
+/// The latent upsampler's other modes (synthetic weights) against the CPU:
+/// temporal ×2 (the depth-to-space with a dropped first frame), the
+/// rational resampler at 1.5 (the depthwise strided blur), `dims = 2`.
+fn upsampler_modes_model<B: Backend>(p: &mut Pair<'_, B>) {
+    use crate::latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig, UpsampleMode};
+    use crate::vae::Vol;
+    let src = ltx_core::weights::Synthetic { seed: 23 };
+    fn run<B: Backend>(be: &B, cfg: &LatentUpsamplerConfig, src: &dyn ltx_core::weights::WeightSource, x: &[f32], d: (usize, usize, usize)) -> Vec<f32> {
+        let up = LatentUpsampler::load(be, cfg.clone(), src).expect("tiny latent upsampler");
+        let v = Vol {
+            buf: be.upload(x),
+            c: cfg.in_channels,
+            t: d.0,
+            h: d.1,
+            w: d.2,
+        };
+        let y = up.forward(be, &v).expect("upsample");
+        be.download(&y.buf)[..y.len()].to_vec()
+    }
+    for (name, mode, dims) in [
+        ("temporal", UpsampleMode::Temporal, 3),
+        ("rational 1.5", UpsampleMode::Rational { num: 3, den: 2 }, 3),
+        ("dims 2", UpsampleMode::Spatial, 2),
+    ] {
+        let cfg = LatentUpsamplerConfig::tiny_with(mode, dims);
+        let (t, h, w) = (3, 4, 5);
+        let x = Rng::new(29).normal(cfg.in_channels * t * h * w);
+        let got = run(p.be, &cfg, &src, &x, (t, h, w));
+        let want = run(&Cpu, &cfg, &src, &x, (t, h, w));
+        p.record(format!("latent upsampler tiny {name} [16, 3, 4, 5]"), got, want);
+    }
+}
+
+/// Every tiny-model case of the decoders work (called from `models`).
+fn decoders_models<B: Backend>(p: &mut Pair<'_, B>) {
+    upsampler_modes_model(p);
 }
