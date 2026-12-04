@@ -15,7 +15,8 @@ cut, the blend fallback and the clamps, `video_tile_plan` on real
 appended keyframes and slots, and a scaled IC-LoRA reference), and the audio
 window on random packed audio.
 
-Versions behind the committed file: torch 2.15.0+cpu, diffusers 0.43.0
+Versions behind the committed file: torch 2.15.0+cpu, diffusers 0.43.0, Pillow (for
+the LANCZOS stretch of `rebuild_epilogue_keyframes`) 12.x
 (also in the file).
 
     /tmp/claude-0/venv/bin/python scripts/reference/fixtures_dfr_layout.py
@@ -209,6 +210,21 @@ def main():
                 "window": floats(w[0]), "frames": w.shape[1],
             }
         )
+
+    # Pillow's LANCZOS ×2 (and a few other sizes) of random 8-bit RGB images.
+    import numpy as np
+    import PIL
+    from PIL import Image
+
+    out["pillow"] = PIL.__version__
+    out["lanczos"] = []
+    nrng = np.random.default_rng(5)
+    for w, h, ow, oh in [(13, 9, 26, 18), (4, 4, 8, 8), (1, 3, 2, 6), (17, 11, 34, 22), (16, 10, 9, 20), (7, 7, 7, 14)]:
+        img = nrng.integers(0, 256, size=(h, w, 3), dtype=np.uint8)
+        img[0, :, 0] = 255  # saturated rows exercise the clip
+        img[-1, :, 1] = 0
+        r = np.asarray(Image.fromarray(img, mode="RGB").resize((ow, oh), resample=Image.Resampling.LANCZOS))
+        out["lanczos"].append({"w": w, "h": h, "ow": ow, "oh": oh, "src": img.reshape(-1).tolist(), "out": r.reshape(-1).tolist()})
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as f:

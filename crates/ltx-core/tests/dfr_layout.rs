@@ -182,3 +182,14 @@ fn audio_windows() {
         assert!(e < 1e-5, "audio window off by {e}");
     }
 }
+
+#[test]
+fn pillow_lanczos() {
+    let f = fixture();
+    for c in f["lanczos"].as_array().unwrap() {
+        let src: Vec<u8> = us(&c["src"]).into_iter().map(|v| v as u8).collect();
+        let out = pil_lanczos_rgb8(&src, u(&c["w"]), u(&c["h"]), u(&c["ow"]), u(&c["oh"]));
+        let want: Vec<u8> = us(&c["out"]).into_iter().map(|v| v as u8).collect();
+        assert_eq!(out, want, "{}x{} -> {}x{}", c["w"], c["h"], c["ow"], c["oh"]);
+    }
+}

@@ -525,6 +525,88 @@ pub fn ancestral_coefficients(sigma: f32, sigma_next: f32, eta: f32) -> Option<(
     Some((r, alpha_ip1 / (alpha_down + 1e-12), if eta > 0.0 { renoise } else { 0.0 }))
 }
 
+/// Pillow's `Image.resize(…, LANCZOS)` of an 8-bit RGB image (`[h][w][3]`)
+/// to `ow × oh`, as `Resample.c` computes it: per-axis coefficients in f64
+/// (support 3 × max(scale, 1), normalised), quantised to 22-bit fixed
+/// point, a horizontal pass to 8 bits then a vertical one. The DFR
+/// epilogue's keyframe rebuild stretches decoded frames ×2 with it
+/// (`rebuild_epilogue_keyframes`).
+pub fn pil_lanczos_rgb8(src: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
+    const PREC: u32 = 22;
+    fn lanczos(x: f64) -> f64 {
+        let sinc = |x: f64| if x == 0.0 { 1.0 } else { (x * std::f64::consts::PI).sin() / (x * std::f64::consts::PI) };
+        if (-3.0..3.0).contains(&x) { sinc(x) * sinc(x / 3.0) } else { 0.0 }
+    }
+    // `precompute_coeffs` + `normalize_coeffs_8bpc`: (xmin, taps) per output.
+    let coeffs = |in_size: usize, out_size: usize| -> Vec<(usize, Vec<i64>)> {
+        let scale = in_size as f64 / out_size as f64;
+        let filterscale = scale.max(1.0);
+        let support = 3.0 * filterscale;
+        (0..out_size)
+            .map(|xx| {
+                let center = (xx as f64 + 0.5) * scale;
+                let ss = 1.0 / filterscale;
+                let xmin = ((center - support + 0.5) as i64).max(0) as usize;
+                let xmax = ((center + support + 0.5) as i64).min(in_size as i64) as usize - xmin;
+                let mut k: Vec<f64> = (0..xmax).map(|x| lanczos((x as f64 + xmin as f64 - center + 0.5) * ss)).collect();
+                let ww: f64 = k.iter().sum();
+                if ww != 0.0 {
+                    for v in &mut k {
+                        *v /= ww;
+                    }
+                }
+                let q = k
+                    .iter()
+                    .map(|&v| {
+                        let f = (1u64 << PREC) as f64;
+                        if v < 0.0 { (-0.5 + v * f) as i32 as i64 } else { (0.5 + v * f) as i32 as i64 }
+                    })
+                    .collect();
+                (xmin, q)
+            })
+            .collect()
+    };
+    let clip8 = |v: i64| ((v as i32) >> PREC).clamp(0, 255) as u8;
+    let (hk, vk) = (coeffs(w, ow), coeffs(h, oh));
+    let need_h = ow != w;
+    let need_v = oh != h;
+    // Rows the vertical pass reads.
+    let (y0, y1) = (vk[0].0, vk[oh - 1].0 + vk[oh - 1].1.len());
+    let (tmp, tw, ty0) = if need_h {
+        let mut t = vec![0u8; (y1 - y0) * ow * 3];
+        for y in y0..y1 {
+            for (xx, (xmin, k)) in hk.iter().enumerate() {
+                for c in 0..3 {
+                    let mut ss: i64 = 1 << (PREC - 1);
+                    for (x, kv) in k.iter().enumerate() {
+                        ss += src[(y * w + xmin + x) * 3 + c] as i64 * kv;
+                    }
+                    t[((y - y0) * ow + xx) * 3 + c] = clip8(ss);
+                }
+            }
+        }
+        (t, ow, y0)
+    } else {
+        (src.to_vec(), w, 0)
+    };
+    if !need_v {
+        return tmp;
+    }
+    let mut out = vec![0u8; oh * tw * 3];
+    for (yy, (ymin, k)) in vk.iter().enumerate() {
+        for x in 0..tw {
+            for c in 0..3 {
+                let mut ss: i64 = 1 << (PREC - 1);
+                for (y, kv) in k.iter().enumerate() {
+                    ss += tmp[((ymin + y - ty0) * tw + x) * 3 + c] as i64 * kv;
+                }
+                out[(yy * tw + x) * 3 + c] = clip8(ss);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
