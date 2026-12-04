@@ -110,7 +110,7 @@ State and invariants only; the reasoning is in `docs/design.md`.
   --rounds N` loads `temporal_latent_upsampler/` (`--temporal-stub` for
   tests); `--lora F[:S]` is the docs' detailing IC-LoRA
   (`Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler` at 0.5, a
-  separate repo, not on the volume), merged into a second DiT
+  separate repo, R2 `ltx25-ic-lora-upscaler`, not on the volume), merged into a second DiT
   (`pipeline_dfr::Detailer`, twice the DiT's memory) that runs stage 2 and
   the epilogue only.
 - The release's extra components (`duration_head/`, `prompt_enhancer/`,
@@ -124,12 +124,13 @@ State and invariants only; the reasoning is in `docs/design.md`.
   enhancer (text and I2V), `--motion-speed`, CRF conditioning, two-stage
   with AdaIN / tone map, the diffusion decoder (26.5 s against the VAE's
   1.1 s: the CUDA `neighborhood_attention` is the naive kernel), DFR with 0
-  and 1 temporal rounds, `--cond-audio` (with a ladder below σ = 1:
+  and 1 temporal rounds, DFR with the Pixel-Spatial-Upscaler detailing
+  LoRA (`--lora …:0.5`, bf16, peak 87.1 GB with `LTX_TEXT_RESIDENT=0`; R2
+  tree `ltx25-ic-lora-upscaler`), `--cond-audio` (with a ladder below σ = 1:
   `--noise-scale 0.5` under σ₀ = 1 washes the video out, as in diffusers),
   the Ingredients IC-LoRA (wants a reference sheet; a scene reference is
   copied; not compared with diffusers at full size). Not yet run on real
-  weights: HDR, the Slow-Motion and Pixel-Spatial-Upscaler LoRAs (gated
-  repos, HTTP 403), `ltx decode --dump`, the upsampler's other modes.
+  weights: HDR and the Slow-Motion LoRA (gated repos, HTTP 403), `ltx decode --dump`, the upsampler's other modes.
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`

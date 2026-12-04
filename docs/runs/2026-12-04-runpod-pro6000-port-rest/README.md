@@ -8,7 +8,7 @@ head, prompt enhancer + processor, diffusion decoder, temporal latent
 upsampler), fetched with fastvideo-rs's `r2-fetch.py` from a presigned plan in
 16 s (11.34 GB, 720 MB/s, 0 bad parts). Binary built from
 `claude/friendly-bohr-fqbbiz` at 6c5b005 (`--features cuda,wgpu`). All runs
-use bf16 weights and the distilled recipe unless stated. Cost about $1.55.
+use bf16 weights and the distilled recipe unless stated. Cost about $1.55, plus about $0.45 for the third pod.
 
 ## Checks
 
@@ -33,6 +33,7 @@ Each sheet is one frame per second, 832×480 unless stated.
 | `dd.jpg` | `generate --diffusion-decode` | Diffusion decoder (1 step, x0) **26.5 s** against the VAE's 1.1 s. Clean and sharper. The CUDA `neighborhood_attention` kernel is the simple one (no tensor cores, 11³ window at about 3M tokens), so this is where the time goes. |
 | `dfr.jpg` | `dfr` (stage 1 608×352 → ×2 → stage 2 1216×704, keyframe slots at 24…120) | 11 DiT steps, total 15.9 s after load. Clean. |
 | `dfr-r1.jpg` | `dfr --rounds 1` (the real temporal upsampler) | 241 frames at 48 fps, 1216×704, 19 steps, total 43.8 s (round 25.7 s). Clean, smooth (sheet: frames 100–105). The detailing IC-LoRA (Pixel-Spatial-Upscaler) is gated, so it is not used. |
+| `dfr-lora.jpg` | `dfr --lora pixel-spatial-upscaler-x2:0.5`, `LTX_TEXT_RESIDENT=0` (third pod, `ltx-rs-r5`; the LoRA from R2 `ltx25-ic-lora-upscaler`, 0.33 GB in 5.4 s) | The docs' detailing pass: a second bf16 DiT with the LoRA merged (loaded in 51.5 s) runs stage 2. Peak **87.1 GB**, so it fits with the text encoder streamed (36.5 s for the prompt). Total 52.4 s after load, against 15.9 s without the LoRA; the extra time is the streamed prompt. Clean and sharp. |
 | `acond.jpg` | `generate --cond-audio t2v.wav --noise-scale 0.5` | A **misuse**: `noise_scale` is every token's initial noise level (diffusers' semantics), so fresh video at 0.5 under a ladder from σ = 1 comes out washed out. |
 | `acond2.jpg` | `generate --cond-audio t2v.wav --sigmas stage2` | The proper use (a ladder starting below 1, noise scale = σ₀). 126 audio latent frames, 3 steps, denoise 2.19 s. Clean. |
 | `ic.jpg` | `ic --lora ingredients --reference t2v.y4m` | A scene video as the reference: the output reproduces it, not the prompt's frozen lake. The Ingredients LoRA is trained on reference sheets. |
@@ -45,6 +46,7 @@ text encoder in 84–108 s from the staged disk.
 
 ## Not run
 
-- HDR, Slow-Motion-Control and DFR's Pixel-Spatial-Upscaler: their LoRA repos
-  are gated and the account is not on their lists (HTTP 403).
+- HDR and Slow-Motion-Control: their LoRA repos are gated. They still answer
+  "not in the authorized list" (HTTP 403) after the Pixel-Spatial-Upscaler
+  repo opened.
 - `ltx decode --dump`.
