@@ -15,7 +15,7 @@ use ltx_core::{
 use ltx_model::{
     connectors::TextContext,
     pipeline::{
-        DEFAULT_NEGATIVE_PROMPT, FrameCondition, Guidance, GuidanceScales, Request, Stage2, Timings,
+        DEFAULT_NEGATIVE_PROMPT, Extras, FrameCondition, Guidance, GuidanceScales, Request, Stage2, Timings,
         two_stage_half,
     },
 };
@@ -107,6 +107,11 @@ pub struct RunArgs {
     /// Video only.
     #[arg(long)]
     pub no_audio: bool,
+    /// diffusers' `motion_speed`: RoPE time runs at `fps / motion_speed`
+    /// (0.2 = the Slow-Motion-Control LoRA's 5× slow motion); the clip's
+    /// length and audio stay at `--fps`.
+    #[arg(long, default_value_t = 1.0)]
+    pub motion_speed: f32,
     /// Writes `<out>.y4m` and `<out>.wav`.
     #[arg(long, default_value = "out")]
     pub out: PathBuf,
@@ -225,6 +230,14 @@ impl RunArgs {
         )?)
     }
 
+    /// `--motion-speed` (the request's other extras at their defaults).
+    fn extras(&self) -> Extras {
+        Extras {
+            motion_speed: self.motion_speed,
+            ..Extras::default()
+        }
+    }
+
     fn load<B: Backend>(&self, be: &B, encoder: bool) -> Result<Loaded<B>> {
         self.load_with(be, encoder, false)
     }
@@ -329,7 +342,7 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) 
             scales,
             negative: neg.as_ref(),
         }),
-        extras: Default::default(),
+        extras: a.extras(),
     };
     let stage2 = Stage2 {
         schedule: parse_sigmas(stage2_sigmas, g.video_tokens())?,
@@ -344,13 +357,28 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) 
     write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
 }
 
-pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isize, strength: f32) -> Result<()> {
+/// `generate`'s conditioning options beyond the frames.
+pub struct CondOpts {
+    /// CRF of single-image conditions (0 = off).
+    pub crf: u32,
+    pub audio: Option<PathBuf>,
+    pub noise_scale: Option<f32>,
+}
+
+pub fn generate<B: Backend>(
+    be: &B,
+    a: &RunArgs,
+    cond: Option<&Path>,
+    index: isize,
+    strength: f32,
+    opts: &CondOpts,
+) -> Result<()> {
     let g = a.geometry()?;
     let conditions = match cond {
         Some(p) => {
             let (imgs, _) = media::read_frames(p)?;
             vec![FrameCondition {
-                frames: media::to_frames(&imgs)?,
+                frames: crate::cond::condition_frames(&imgs, opts.crf)?,
                 index,
                 strength,
             }]
@@ -364,6 +392,18 @@ pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isi
     let ctx = m.text.encode(be, &a.prompt)?;
     let (scales, neg) = a.guidance(be, &m)?;
     eprintln!("prompt encoded in {:.2}s; {} steps", t0.elapsed().as_secs_f64(), schedule.steps());
+    let mut extras = a.extras();
+    extras.noise_scale = opts.noise_scale;
+    if let Some(p) = &opts.audio {
+        if a.no_audio {
+            bail!("--cond-audio with --no-audio");
+        }
+        let ns = opts.noise_scale.unwrap_or(schedule.sigmas[0]);
+        if ns >= 1.0 {
+            eprintln!("warning: noise scale {ns}: the audio condition is replaced by noise entirely (diffusers' semantics); pass --noise-scale < 1 or a ladder starting below 1");
+        }
+        extras.audio_latents = Some(crate::cond::audio_latents(be, p, &g, a.model_dir.as_deref(), a.synthetic)?);
+    }
     let req = Request {
         geometry: g,
         schedule,
@@ -375,7 +415,7 @@ pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isi
             scales,
             negative: neg.as_ref(),
         }),
-        extras: Default::default(),
+        extras,
     };
     let mut t = Timings::default();
     let out = m.pipeline.generate(be, &ctx, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
@@ -428,7 +468,7 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
                 scales: self.scales.clone(),
                 negative: self.negative.as_ref(),
             }),
-            extras: Default::default(),
+            extras: self.a.extras(),
         };
         debug_assert!(cond.is_none_or(|f| f.t == self.overlap));
         let mut t = Timings::default();

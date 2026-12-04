@@ -9,6 +9,7 @@ use ltx_core::{
 };
 use std::path::{Path, PathBuf};
 
+mod cond;
 #[allow(dead_code)]
 mod media;
 mod models;
@@ -123,6 +124,22 @@ enum Cmd {
         /// Stage 2's ladder (distilled | stage2 | N).
         #[arg(long, default_value = "stage2")]
         stage2_sigmas: String,
+        /// H.264 CRF a single-image condition is re-compressed at before
+        /// encode (needs `ffmpeg` with libx264); default LTX-2.5's 18, 0 =
+        /// off. Multi-frame conditions are never re-compressed.
+        #[arg(long)]
+        cond_crf: Option<u32>,
+        /// A WAV whose audio-VAE latents start the soundtrack (diffusers'
+        /// `audio_latents`), re-noised to the noise scale: with σ0 = 1 (the
+        /// distilled ladder) they are replaced by noise entirely, as in the
+        /// reference; use a ladder starting below 1 (`--sigmas stage2`) or
+        /// `--noise-scale`.
+        #[arg(long)]
+        cond_audio: Option<PathBuf>,
+        /// diffusers' `noise_scale`: the initial noise level (default the
+        /// ladder's first sigma). Below 1 it also scales the fresh video noise.
+        #[arg(long)]
+        noise_scale: Option<f32>,
     },
     /// strobe's chained stream offline: back-to-back clips, each after the
     /// first conditioned on the previous clip's last `--overlap` frames,
@@ -344,15 +361,23 @@ fn main() -> Result<()> {
             cond_strength,
             two_stage,
             stage2_sigmas,
+            cond_crf,
+            cond_audio,
+            noise_scale,
         } => {
             let kind = resolve(run.backend);
             if two_stage {
-                if cond.is_some() {
-                    bail!("--two-stage takes no --cond (frame conditions are not ported for it)");
+                if cond.is_some() || cond_audio.is_some() || noise_scale.is_some() {
+                    bail!("--two-stage takes no --cond / --cond-audio / --noise-scale (not ported for it)");
                 }
                 with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas))
             } else {
-                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength))
+                let opts = run::CondOpts {
+                    crf: cond_crf.unwrap_or(cond::LTX25_IMAGE_CRF),
+                    audio: cond_audio,
+                    noise_scale,
+                };
+                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength, &opts))
             }
         }
         Cmd::Chain {

@@ -27,8 +27,9 @@ State and invariants only; the reasoning is in `docs/design.md`.
   `ltx vae-check | vae-compare` are the tools that localised it.
 - Components (`ltx-model` unless noted), each at ≤ 5e-6 of diffusers 0.43.0
   on the CPU: `dit` (+ `dit_rope`), `connectors`, `vae` (encode + decode),
-  `audio_vae` (decoder only; the encoder is unported, only audio
-  conditioning needs it), `vocoder` (+ BWE to 48 kHz), `ltx-text` (Gemma 4
+  `audio_vae` (decoder, and the encoder with its host mel front end
+  `audio_mel`: Echo's `_encode_audio`, torchaudio resample + Slaney mel,
+  `parity_audio_encoder.rs`), `vocoder` (+ BWE to 48 kHz), `ltx-text` (Gemma 4
   + tokenizer: no BOS, left padding never computed — the connectors
   replace pad rows with registers and hand the DiT an all-ones mask over
   1024 rows). `pipeline` is `LTX2ConditionPipeline`, matched end to end
@@ -50,7 +51,19 @@ State and invariants only; the reasoning is in `docs/design.md`.
   (`tests/parity_upsampler.rs`, `tests/parity_two_stage.rs`); CLI `ltx
   generate --two-stage`. Not ported: the rational resampler / temporal
   upsampler, AdaIN / tone map (off by default), DFR, the prompt enhancer,
-  the duration head, the CRF re-compression of single-image conditions.
+  the duration head.
+- Conditioning inputs (`Request.extras`, `parity_pipeline_cond.rs`):
+  `motion_speed` (RoPE time at `fps / motion_speed` for the grid and the
+  keyframes; audio length at playback fps), `noise_scale` (default σ₀),
+  `audio_latents` (normalised packed; they set the audio length and are
+  re-noised `ns·noise + (1 − ns)·z`, so with σ₀ = 1 they vanish, as in
+  diffusers, whose LTX-2 pipelines take only latents, never a waveform).
+  CLI `--motion-speed`, `--noise-scale`, `--cond-audio x.wav` (CLI-side
+  encode, cut to the clip), `--cond-crf N` (default 18, 0 = off): single
+  images are re-compressed by the `ffmpeg` binary in `ltx-cli/src/cond.rs`
+  with swscale bilinear + x264 slice threads, byte-identical to PyAV's
+  `apply_image_conditioning_crf` on the same machine (the slice count, and
+  so the bytes, follow the core count in both).
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`
