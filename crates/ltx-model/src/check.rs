@@ -1858,6 +1858,7 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
     text_ops(p, rng);
     conv_gemm_ops(p);
     upsampler_ops(p);
+    ic_ops(p);
 }
 
 /// conv3d at shapes that take CUDA's im2col + cuBLAS path (cin ≥ 64, ≥ 4096
@@ -2459,4 +2460,65 @@ fn audio_encoder_model<B: Backend>(p: &mut Pair<'_, B>) {
         be.download(&yb)[..n].to_vec(),
         cpu.download(&yc)[..n].to_vec(),
     );
+}
+
+// ---- ltx ic ----
+/// `attention_grouped` (the IC-LoRA reference mask): generated, keyframe and
+/// two reference groups crossing the 128-key chunks, hard (0 / 1), soft
+/// (0.5) and near-1 (bias −1) weights, GQA; its own RNG.
+fn ic_ops<B: Backend>(p: &mut Pair<'_, B>) {
+    use ltx_core::ic::{NOISY, PREFIX, REF0};
+    let (be, cpu) = (p.be, &Cpu);
+    let mut r = Rng::new(211);
+    for &(heads, kv, d, (nn, np, nr0, nr1), w0, w1) in &[
+        (2, 2, 32, (100, 20, 90, 40), 1.0f32, 1.0f32),
+        (4, 2, 64, (70, 0, 150, 0), 0.9999, 0.5),
+        (2, 1, 128, (33, 9, 17, 12), 0.25, 0.9995),
+    ] {
+        let n = nn + np + nr0 + nr1;
+        let mut g = vec![NOISY; nn];
+        g.extend(std::iter::repeat_n(PREFIX, np));
+        g.extend(std::iter::repeat_n(REF0, nr0));
+        g.extend(std::iter::repeat_n(REF0 + 1, nr1));
+        let mut w = vec![1.0f32; nn + np];
+        // A spatially varying first reference (a pixel mask), the second flat.
+        w.extend((0..nr0).map(|i| if i % 3 == 0 { 1.0 } else { w0 }));
+        w.extend(std::iter::repeat_n(w1, nr1));
+        let q = r.normal(heads * n * d);
+        let k = r.normal(kv * n * d);
+        let v = r.normal(kv * n * d);
+        let run = |b: &B| {
+            let o = b.alloc(n * heads * d);
+            b.attention_grouped(
+                &b.upload(&q),
+                &b.upload(&k),
+                &b.upload(&v),
+                heads,
+                kv,
+                n,
+                d,
+                &b.upload_u32(&g),
+                &b.upload_table(&w),
+                &o,
+            );
+            b.download(&o)[..n * heads * d].to_vec()
+        };
+        let want = {
+            let o = cpu.alloc(n * heads * d);
+            cpu.attention_grouped(
+                &cpu.upload(&q),
+                &cpu.upload(&k),
+                &cpu.upload(&v),
+                heads,
+                kv,
+                n,
+                d,
+                &cpu.upload_u32(&g),
+                &cpu.upload_table(&w),
+                &o,
+            );
+            cpu.download(&o)[..n * heads * d].to_vec()
+        };
+        p.record(format!("attention_grouped h{heads} kv{kv} n{n} d{d} w{w0}/{w1}"), run(be), want);
+    }
 }

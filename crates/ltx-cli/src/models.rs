@@ -89,6 +89,50 @@ pub struct LoadArgs {
     /// The DiT's directory (`config.json` + weights) instead of
     /// `<model_dir>/transformer`, e.g. `<model_dir>/transformer_full`.
     pub transformer_dir: Option<PathBuf>,
+    /// LoRAs merged into the DiT and the text connectors at load (LTX
+    /// original-format or Diffusers PEFT files) at their strengths.
+    pub lora: Vec<(PathBuf, f32)>,
+}
+
+/// The `component` halves of `--lora` files.
+fn adapters(lora: &[(PathBuf, f32)], component: &str) -> Result<Vec<ltx_core::lora::Adapter>> {
+    let mut out = Vec::new();
+    for (p, s) in lora {
+        let original = SafetensorsDir::open(p)
+            .with_context(|| format!("LoRA {}", p.display()))?
+            .names()
+            .any(|n| ltx_core::lora::ltx_original_to_diffusers(n).is_some());
+        let a = match (original, component) {
+            (true, _) => ltx_core::lora::Adapter::open_ltx_file(p, component, *s),
+            // A Diffusers / PEFT file (`transformer.…`): the DiT half only.
+            (false, "transformer") => ltx_core::lora::Adapter::open_with(p, None, None, *s),
+            (false, _) => continue,
+        }
+        .with_context(|| format!("LoRA {}", p.display()))?;
+        if !a.is_empty() {
+            out.push(a);
+        }
+    }
+    Ok(out)
+}
+
+/// `src` with `adapters` merged in, checking every LoRA module was used.
+fn with_lora<T>(
+    src: &dyn ltx_core::weights::WeightSource,
+    adapters: &[ltx_core::lora::Adapter],
+    what: &str,
+    load: impl FnOnce(&dyn ltx_core::weights::WeightSource) -> ltx_core::Result<T>,
+) -> Result<T> {
+    if adapters.is_empty() {
+        return Ok(load(src)?);
+    }
+    let m = ltx_core::lora::Merged::new(src, adapters);
+    let out = load(&m)?;
+    let unused = m.unused();
+    if !unused.is_empty() {
+        bail!("{what}: {} LoRA modules match nothing, first `{}`", unused.len(), unused[0]);
+    }
+    Ok(out)
 }
 
 pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
@@ -97,7 +141,10 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             bail!("--transformer-dir loads real weights; --synthetic has none");
         }
         let s = Synthetic { seed: 7 };
-        let dit = LtxDit::load(be, LtxDitConfig::tiny(), &s, &LoadOptions { quant: a.quant })?;
+        let (dl, cl) = (adapters(&a.lora, "transformer")?, adapters(&a.lora, "connectors")?);
+        let dit = with_lora(&s, &dl, "transformer", |w| {
+            LtxDit::load(be, LtxDitConfig::tiny(), w, &LoadOptions { quant: a.quant })
+        })?;
         let vae = VideoVae::load(be, VaeConfig::tiny(), &s, a.encoder, true)?;
         let (audio_vae, vocoder) = if a.audio {
             (
@@ -108,7 +155,7 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             (None, None)
         };
         let gemma = Gemma::load(be, &s, GemmaConfig::tiny(), WeightQuant::Native, true)?;
-        let connectors = Connectors::load(be, &s, ConnectorsConfig::tiny())?;
+        let connectors = with_lora(&s, &cl, "connectors", |w| Connectors::load(be, w, ConnectorsConfig::tiny()))?;
         let upsampler = match a.upsampler {
             true => Some(LatentUpsampler::load(be, LatentUpsamplerConfig::tiny(), &s)?),
             false => None,
@@ -136,11 +183,13 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     };
     let t0 = std::time::Instant::now();
     let tdir = a.transformer_dir.clone().unwrap_or_else(|| root.join("transformer"));
-    let dit = LtxDit::load(
-        be,
-        LtxDitConfig::from_json(&json_in(&tdir)?)?,
+    let (dl, cl) = (adapters(&a.lora, "transformer")?, adapters(&a.lora, "connectors")?);
+    let dit_cfg = LtxDitConfig::from_json(&json_in(&tdir)?)?;
+    let dit = with_lora(
         &SafetensorsDir::open(&tdir).with_context(|| format!("open {}", tdir.display()))?,
-        &LoadOptions { quant: a.quant },
+        &dl,
+        "transformer",
+        |w| LtxDit::load(be, dit_cfg, w, &LoadOptions { quant: a.quant }),
     )?;
     eprintln!("transformer ({}) loaded in {:.1}s", tdir.display(), t0.elapsed().as_secs_f64());
     let vae = VideoVae::load(
@@ -182,7 +231,9 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         be.memory_free().map_or("unknown".into(), |f| format!("{:.1} GB", f as f64 / 1e9))
     );
     let gemma = Gemma::open(be, &te, GemmaConfig::ltx25(), WeightQuant::Native, resident)?;
-    let connectors = Connectors::load(be, &dir(root, "connectors")?, ConnectorsConfig::ltx25())?;
+    let connectors = with_lora(&dir(root, "connectors")?, &cl, "connectors", |w| {
+        Connectors::load(be, w, ConnectorsConfig::ltx25())
+    })?;
     let upsampler = match a.upsampler {
         true => {
             let cfg: serde_json::Value = serde_json::from_str(&json(root, "latent_upsampler")?)

@@ -3510,3 +3510,95 @@ extern "C" __global__ void fw_ltx_im2col1d(u64 x_, u64 col_, long mc, long m0, i
         row[m] = (p >= 0 && p < len) ? xc[p] : (unsigned short)0;
     }
 }
+
+// ---- ltx ic -----------------------------------------------------------------
+// fw_attn_grouped: self-attention over n tokens under the IC-LoRA reference
+// mask (ltx_core::ic), the twin of attn_grouped.wgsl: fw_attn_wide's structure
+// (one 128-thread block per (query row, head), one key per thread per 128-key
+// chunk, shared-memory max / sum, thread t owning output channels 4t..4t+3)
+// with (1 - m) * -10000 added to each scaled score, m from the pair's groups
+// (u32) and weights (f32 table). d a multiple of 4, at most 512.
+__device__ __forceinline__ float ic_mask_value(unsigned gi, float wi, unsigned gj, float wj) {
+    if (gi == gj || (gi < 2u && gj < 2u)) return 1.0f;
+    if (gi == 0u && gj >= 2u) return wj;
+    if (gi >= 2u && gj == 0u) return wi;
+    return 0.0f;
+}
+
+extern "C" __global__ void fw_attn_grouped(u64 q_, u64 k_, u64 v_, u64 g_, u64 w_, u64 out_, int heads, int kv_heads,
+                                           int n, int d, float scale) {
+    __shared__ float4 qs[128];
+    __shared__ float ps[128];
+    __shared__ float red[128];
+    const bf16_t *q = (const bf16_t*)q_, *k = (const bf16_t*)k_, *v = (const bf16_t*)v_;
+    const unsigned* grp = (const unsigned*)g_;
+    const float* wt = (const float*)w_;
+    bf16_t* out = (bf16_t*)out_;
+    const int i = blockIdx.x, h = blockIdx.y, kh = h / (heads / kv_heads), t = threadIdx.x;
+    const int d4 = d / 4;
+    const long qb = ((long)h * n + i) * d;
+    qs[t] = t < d4 ? make_float4(ld(q, qb + 4 * t) * scale, ld(q, qb + 4 * t + 1) * scale,
+                                 ld(q, qb + 4 * t + 2) * scale, ld(q, qb + 4 * t + 3) * scale)
+                   : make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const unsigned gi = grp[i];
+    const float wi = wt[i];
+    float m = -3.0e38f, l = 0.0f;
+    float4 acc = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    __syncthreads();
+    for (int j0 = 0; j0 < n; j0 += 128) {
+        const int j = j0 + t;
+        float s = -3.0e38f;
+        if (j < n) {
+            const long kb = ((long)kh * n + j) * d;
+            float sc = 0.0f;
+            for (int c = 0; c < d4; ++c) {
+                const float4 qv = qs[c];
+                sc = fmaf(qv.x, ld(k, kb + 4 * c), sc);
+                sc = fmaf(qv.y, ld(k, kb + 4 * c + 1), sc);
+                sc = fmaf(qv.z, ld(k, kb + 4 * c + 2), sc);
+                sc = fmaf(qv.w, ld(k, kb + 4 * c + 3), sc);
+            }
+            s = sc + (1.0f - ic_mask_value(gi, wi, grp[j], wt[j])) * -10000.0f;
+        }
+        red[t] = s;
+        __syncthreads();
+        for (int w = 64; w > 0; w >>= 1) {
+            if (t < w) red[t] = fmaxf(red[t], red[t + w]);
+            __syncthreads();
+        }
+        const float mt = fmaxf(m, red[0]);
+        __syncthreads();
+        const float pj = j < n ? __expf(s - mt) : 0.0f;
+        ps[t] = pj;
+        red[t] = pj;
+        __syncthreads();
+        for (int w = 64; w > 0; w >>= 1) {
+            if (t < w) red[t] += red[t + w];
+            __syncthreads();
+        }
+        const float corr = __expf(m - mt);
+        l = l * corr + red[0];
+        m = mt;
+        acc.x *= corr; acc.y *= corr; acc.z *= corr; acc.w *= corr;
+        const int nk = min(128, n - j0);
+        if (t < d4) {
+            for (int jj = 0; jj < nk; ++jj) {
+                const long vb = ((long)kh * n + j0 + jj) * d + 4 * t;
+                const float p = ps[jj];
+                acc.x = fmaf(p, ld(v, vb), acc.x);
+                acc.y = fmaf(p, ld(v, vb + 1), acc.y);
+                acc.z = fmaf(p, ld(v, vb + 2), acc.z);
+                acc.w = fmaf(p, ld(v, vb + 3), acc.w);
+            }
+        }
+        __syncthreads();
+    }
+    if (t < d4) {
+        const float inv = l > 0.0f ? 1.0f / l : 0.0f;
+        const long ob = ((long)i * heads + h) * d + 4 * t;
+        out[ob] = bf(acc.x * inv);
+        out[ob + 1] = bf(acc.y * inv);
+        out[ob + 2] = bf(acc.z * inv);
+        out[ob + 3] = bf(acc.w * inv);
+    }
+}

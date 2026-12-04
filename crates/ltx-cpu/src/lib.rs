@@ -1866,6 +1866,80 @@ impl Backend for Cpu {
         let r = r.r();
         x.w()[..n].par_iter_mut().zip(&r[..n]).for_each(|(v, rv)| *v = act(a, *v + rv));
     }
+
+    // ---- ltx ic ----
+    fn attention_grouped(
+        &self,
+        q: &CpuBuf,
+        k: &CpuBuf,
+        v: &CpuBuf,
+        heads: usize,
+        kv_heads: usize,
+        n: usize,
+        d: usize,
+        groups: &CpuBuf,
+        weights: &CpuBuf,
+        out: &CpuBuf,
+    ) {
+        let (q, k, v) = (q.r(), k.r(), v.r());
+        let g: Vec<u32> = groups.r()[..n].iter().map(|x| x.to_bits()).collect();
+        let w = weights.r()[..n].to_vec();
+        let mut out = out.w();
+        attention_grouped_reference_into(&q, &k, &v, heads, kv_heads, n, d, &g, &w, &mut out[..n * heads * d]);
+    }
+}
+
+/// [`Backend::attention_grouped`] on the host: the scaled scores plus
+/// [`ltx_core::ic::bias`], softmax, `· V`.
+#[allow(clippy::too_many_arguments)]
+pub fn attention_grouped_reference_into(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    heads: usize,
+    kv_heads: usize,
+    n: usize,
+    d: usize,
+    groups: &[u32],
+    weights: &[f32],
+    out: &mut [f32],
+) {
+    let scale = 1.0 / (d as f32).sqrt();
+    let group = heads / kv_heads;
+    out[..n * heads * d]
+        .par_chunks_mut(heads * d)
+        .enumerate()
+        .for_each(|(i, orow)| {
+            let mut p = vec![0.0f32; n];
+            for h in 0..heads {
+                let kh = h / group;
+                let qi = &q[(h * n + i) * d..][..d];
+                let mut mx = f32::NEG_INFINITY;
+                for j in 0..n {
+                    let kj = &k[(kh * n + j) * d..][..d];
+                    let s = qi.iter().zip(kj).map(|(a, b)| a * b).sum::<f32>() * scale
+                        + ltx_core::ic::bias(groups[i], weights[i], groups[j], weights[j]);
+                    p[j] = s;
+                    mx = mx.max(s);
+                }
+                let mut den = 0.0f64;
+                for pj in p.iter_mut() {
+                    *pj = (*pj - mx).exp();
+                    den += *pj as f64;
+                }
+                let o = &mut orow[h * d..][..d];
+                let mut acc = vec![0.0f64; d];
+                for (j, &pj) in p.iter().enumerate() {
+                    let vj = &v[(kh * n + j) * d..][..d];
+                    for c in 0..d {
+                        acc[c] += pj as f64 * vj[c] as f64;
+                    }
+                }
+                for c in 0..d {
+                    o[c] = (acc[c] / den) as f32;
+                }
+            }
+        });
 }
 
 #[cfg(test)]
