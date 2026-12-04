@@ -220,3 +220,30 @@ fn tokens_match_transformers() {
     let sp = &s["special"];
     assert_eq!(tok.token_id(enhance::IMAGE_TOKEN), sp["image"].as_u64().map(|v| v as u32));
 }
+
+/// The released `prompt_enhancer/` (`Lightricks/LTX-2.5-Diffusers` @
+/// 426936f): its `config.json` parses to the built-in E2B config, and the
+/// text path's manifest is exactly the `model.language_model.*` keys and
+/// shapes of the three shards' safetensors headers (fetched by Range
+/// request; the towers are not part of the text path).
+#[test]
+fn manifest_matches_the_released_checkpoint() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let cfg_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("enhancer_e2b_config.json")).unwrap()).unwrap();
+    let cfg = DecoderConfig::from_json(&cfg_json).unwrap();
+    assert_eq!(cfg, DecoderConfig::ltx25_enhancer());
+    let shapes: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("enhancer_e2b_text_shapes.json")).unwrap()).unwrap();
+    let shapes = shapes.as_object().unwrap();
+    let m = manifest(&cfg);
+    for (k, s) in &m {
+        let got = shapes.get(k).unwrap_or_else(|| panic!("{k} is not in the checkpoint"));
+        let got: Vec<usize> = got["shape"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
+        // `layer_scalar` is stored as [1].
+        assert_eq!(&got, s, "{k}");
+    }
+    let listed: std::collections::HashSet<&str> = m.iter().map(|(k, _)| k.as_str()).collect();
+    let extra: Vec<&String> = shapes.keys().filter(|k| !listed.contains(k.as_str())).collect();
+    assert!(extra.is_empty(), "checkpoint keys the manifest does not list: {extra:?}");
+}

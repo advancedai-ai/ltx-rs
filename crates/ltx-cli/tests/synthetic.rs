@@ -76,3 +76,36 @@ fn guided_full_recipe_on_the_synthetic_stack() {
     assert_eq!(y4m_frames(&dir.join("chain.y4m")), 41);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `--enhance-prompt` on the tiny decoder: `generate` and a two-prompt
+/// `chain` print one enhanced prompt per prompt and still render; a frame
+/// condition (I2V enhancement, vision tower unported) is refused.
+#[test]
+fn enhance_prompt_on_the_synthetic_stack() {
+    let dir = std::env::temp_dir().join(format!("ltx-cli-enh-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ltx"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .expect("run ltx")
+    };
+    let enhanced = |o: &std::process::Output| {
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.starts_with("enhanced prompt: a ")).count()
+    };
+    let o = run(&["generate", "--synthetic", "--backend", "cpu", "--enhance-prompt", "--prompt", "a fox", "--out", "one"]);
+    assert_eq!(enhanced(&o), 1);
+    assert_eq!(y4m_frames(&dir.join("one.y4m")), 17);
+    let o = run(&[
+        "chain", "--synthetic", "--backend", "cpu", "--frames", "25", "--clips", "2", "--enhance-prompt", "--prompt",
+        "a fox", "--next-prompt", "a dog", "--out", "chain",
+    ]);
+    assert_eq!(enhanced(&o), 2);
+    std::fs::write(dir.join("c.y4m"), b"").unwrap();
+    let o = run(&["generate", "--synthetic", "--backend", "cpu", "--enhance-prompt", "--cond", "c.y4m", "--prompt", "a fox"]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("vision tower"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

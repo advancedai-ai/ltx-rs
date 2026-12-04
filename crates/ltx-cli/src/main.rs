@@ -10,6 +10,7 @@ use ltx_core::{
 use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
+mod enhance;
 mod media;
 mod models;
 mod run;
