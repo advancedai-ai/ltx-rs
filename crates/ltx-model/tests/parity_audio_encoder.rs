@@ -12,8 +12,10 @@ use ltx_model::{
 use std::path::PathBuf;
 
 fn fixture() -> SafetensorsDir {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio_encoder_tiny.safetensors");
-    SafetensorsDir::open(&p).expect("fixture opens (run scripts/reference/fixtures_audio_encoder.py)")
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/audio_encoder_tiny.safetensors");
+    SafetensorsDir::open(&p)
+        .expect("fixture opens (run scripts/reference/fixtures_audio_encoder.py)")
 }
 
 fn rel(a: &[f32], b: &[f32]) -> f32 {
@@ -42,12 +44,20 @@ fn resample_and_mel() {
     let chans = [wave[..n].to_vec(), wave[n..].to_vec()];
     let (mel, t) = audio_mel::waveform_to_mel(&chans, 22050, 16000, 160, 16);
     assert_eq!(t, 41);
-    check("log-mel", &mel, &src.get("output.mel", &[2, 41, 16]).unwrap());
+    check(
+        "log-mel",
+        &mel,
+        &src.get("output.mel", &[2, 41, 16]).unwrap(),
+    );
     // Mono at the VAE's rate: duplicated, not resampled.
     let mono = src.get("input.wave16", &[4000]).unwrap();
     let (mel16, t16) = audio_mel::waveform_to_mel(&[mono], 16000, 16000, 160, 16);
     assert_eq!(t16, 26);
-    check("log-mel (mono 16 kHz)", &mel16, &src.get("output.mel16", &[2, 26, 16]).unwrap());
+    check(
+        "log-mel (mono 16 kHz)",
+        &mel16,
+        &src.get("output.mel16", &[2, 26, 16]).unwrap(),
+    );
 }
 
 #[test]
@@ -65,7 +75,15 @@ fn audio_vae_encoder() {
     let want = src.get("output.moments", &[8, l, 4]).unwrap();
     check("encoder moments", &be.download(&mom)[..want.len()], &want);
     let (z, _) = enc.encode(&be, &mel, t).unwrap();
-    check("latents (mode)", &z, &src.get("output.latents", &[4, l, 4]).unwrap());
+    check(
+        "latents (mode)",
+        &z,
+        &src.get("output.latents", &[4, l, 4]).unwrap(),
+    );
     let packed = enc.pack_normalize(&z, l);
-    check("packed, normalised", &packed, &src.get("output.packed", &[l, 16]).unwrap());
+    check(
+        "packed, normalised",
+        &packed,
+        &src.get("output.packed", &[l, 16]).unwrap(),
+    );
 }

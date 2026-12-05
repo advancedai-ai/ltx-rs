@@ -13,9 +13,13 @@ use ltx_model::vae::Vol;
 use std::path::PathBuf;
 
 fn fixture() -> Option<SafetensorsDir> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/latent_upsampler_tiny.safetensors");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/latent_upsampler_tiny.safetensors");
     if !p.is_file() {
-        eprintln!("skipped: {} is absent (run scripts/reference/fixtures_upsampler.py)", p.display());
+        eprintln!(
+            "skipped: {} is absent (run scripts/reference/fixtures_upsampler.py)",
+            p.display()
+        );
         return None;
     }
     Some(SafetensorsDir::open(&p).expect("fixture opens"))
@@ -33,9 +37,20 @@ const TOL: f32 = 2e-3;
 fn manifest_matches_the_fixture() {
     let Some(src) = fixture() else { return };
     let m = LatentUpsamplerConfig::tiny().manifest();
-    assert!(missing(&src, &m).is_empty(), "missing: {:?}", missing(&src, &m));
-    let weights = src.names().filter(|n| !n.starts_with("input.") && !n.starts_with("expected.")).count();
-    assert_eq!(weights, m.len(), "the fixture has keys the manifest does not list");
+    assert!(
+        missing(&src, &m).is_empty(),
+        "missing: {:?}",
+        missing(&src, &m)
+    );
+    let weights = src
+        .names()
+        .filter(|n| !n.starts_with("input.") && !n.starts_with("expected."))
+        .count();
+    assert_eq!(
+        weights,
+        m.len(),
+        "the fixture has keys the manifest does not list"
+    );
 }
 
 /// `Lightricks/LTX-2.5-Diffusers` `latent_upsampler/diffusion_pytorch_model.safetensors`
@@ -43,16 +58,28 @@ fn manifest_matches_the_fixture() {
 /// request, 2026-12-03) against `LatentUpsamplerConfig::ltx25().manifest()`.
 #[test]
 fn ltx25_manifest_matches_the_released_checkpoint() {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/latent_upsampler_ltx25_shapes.json");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/latent_upsampler_ltx25_shapes.json");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
     let want: std::collections::BTreeMap<String, Vec<usize>> = v
         .as_object()
         .unwrap()
         .iter()
-        .map(|(k, s)| (k.clone(), s.as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect()))
+        .map(|(k, s)| {
+            (
+                k.clone(),
+                s.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|d| d.as_u64().unwrap() as usize)
+                    .collect(),
+            )
+        })
         .collect();
-    let got: std::collections::BTreeMap<String, Vec<usize>> =
-        LatentUpsamplerConfig::ltx25().manifest().into_iter().collect();
+    let got: std::collections::BTreeMap<String, Vec<usize>> = LatentUpsamplerConfig::ltx25()
+        .manifest()
+        .into_iter()
+        .collect();
     assert_eq!(got, want);
     let cfg: serde_json::Value = serde_json::from_str(
         r#"{"_class_name": "LTX2LatentUpsamplerModel", "dims": 3, "in_channels": 128, "mid_channels": 1024,
@@ -60,7 +87,10 @@ fn ltx25_manifest_matches_the_released_checkpoint() {
             "temporal_upsample": false, "use_rational_resampler": false}"#,
     )
     .unwrap();
-    assert_eq!(LatentUpsamplerConfig::from_json(&cfg).unwrap(), LatentUpsamplerConfig::ltx25());
+    assert_eq!(
+        LatentUpsamplerConfig::from_json(&cfg).unwrap(),
+        LatentUpsamplerConfig::ltx25()
+    );
 }
 
 #[test]
@@ -78,10 +108,17 @@ fn upsampler_matches_diffusers() {
         w,
     };
     let pre = up.pre(&be, &x);
-    let e_pre = rel(&be.download(&pre.buf), &src.get("expected.pre", &[cfg.mid_channels, t, h, w]).unwrap());
+    let e_pre = rel(
+        &be.download(&pre.buf),
+        &src.get("expected.pre", &[cfg.mid_channels, t, h, w])
+            .unwrap(),
+    );
     let y = up.forward(&be, &x).unwrap();
     assert_eq!((y.c, y.t, y.h, y.w), (c, t, 2 * h, 2 * w));
-    let e = rel(&be.download(&y.buf), &src.get("expected.out", &[c, t, 2 * h, 2 * w]).unwrap());
+    let e = rel(
+        &be.download(&y.buf),
+        &src.get("expected.out", &[c, t, 2 * h, 2 * w]).unwrap(),
+    );
     eprintln!("pre rel {e_pre:.2e}, out rel {e:.2e}");
     assert!(e_pre <= TOL && e <= TOL, "pre {e_pre}, out {e}");
 }

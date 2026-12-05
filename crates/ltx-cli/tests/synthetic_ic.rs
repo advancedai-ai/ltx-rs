@@ -12,7 +12,11 @@ fn ltx(args: &[&str], dir: &std::path::Path) {
         .current_dir(dir)
         .output()
         .expect("run ltx");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn y4m_frames(p: &std::path::Path) -> usize {
@@ -27,12 +31,44 @@ fn ic_and_hdr_on_the_synthetic_stack() {
     let lora = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../ltx-model/tests/fixtures/ic_lora_tiny.safetensors");
     let lora = format!("{}:0.7", lora.display());
-    ltx(&["generate", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--no-audio", "--out", "ref"], &dir);
     ltx(
         &[
-            "ic", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--reference", "ref.y4m:0.9",
-            "--reference", "ref.y4m", "--lora", &lora, "--attention-strength", "0.5", "--attention-mask", "ref.y4m",
-            "--motion-speed", "0.5", "--cond", "ref.y4m", "--out", "ic",
+            "generate",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--prompt",
+            "a fox",
+            "--no-audio",
+            "--out",
+            "ref",
+        ],
+        &dir,
+    );
+    ltx(
+        &[
+            "ic",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--prompt",
+            "a fox",
+            "--reference",
+            "ref.y4m:0.9",
+            "--reference",
+            "ref.y4m",
+            "--lora",
+            &lora,
+            "--attention-strength",
+            "0.5",
+            "--attention-mask",
+            "ref.y4m",
+            "--motion-speed",
+            "0.5",
+            "--cond",
+            "ref.y4m",
+            "--out",
+            "ic",
         ],
         &dir,
     );
@@ -40,8 +76,20 @@ fn ic_and_hdr_on_the_synthetic_stack() {
     assert!(dir.join("ic.wav").exists());
     ltx(
         &[
-            "hdr", "--synthetic", "--backend", "cpu", "--reference", "ref.y4m", "--downscale", "2", "--stg-scale",
-            "1", "--stg-blocks", "0", "--out", "hdr",
+            "hdr",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--reference",
+            "ref.y4m",
+            "--downscale",
+            "2",
+            "--stg-scale",
+            "1",
+            "--stg-blocks",
+            "0",
+            "--out",
+            "hdr",
         ],
         &dir,
     );

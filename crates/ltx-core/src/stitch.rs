@@ -212,7 +212,11 @@ mod tests {
         (0..n)
             .map(|i| {
                 let scale = 0.05 * (1.0 + 3.0 * (i % 2) as f32);
-                let d = rng.normal(2 * 240_640).into_iter().map(|x| x * scale).collect();
+                let d = rng
+                    .normal(2 * 240_640)
+                    .into_iter()
+                    .map(|x| x * scale)
+                    .collect();
                 Audio::new(2, d)
             })
             .collect()

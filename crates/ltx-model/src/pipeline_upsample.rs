@@ -56,7 +56,11 @@ pub fn channel_std_mean(x: &[f32], c: usize, inner: usize) -> Vec<(f64, f64)> {
             let v = &x[ci * inner..][..inner];
             let mean = v.iter().map(|&a| a as f64).sum::<f64>() / inner as f64;
             let ss = v.iter().map(|&a| (a as f64 - mean).powi(2)).sum::<f64>();
-            let var = if inner > 1 { ss / (inner - 1) as f64 } else { f64::NAN };
+            let var = if inner > 1 {
+                ss / (inner - 1) as f64
+            } else {
+                f64::NAN
+            };
             (mean, var.sqrt())
         })
         .collect()
@@ -66,7 +70,12 @@ pub fn channel_std_mean(x: &[f32], c: usize, inner: usize) -> Vec<(f64, f64)> {
 /// like `latents`. The statistics are taken on the host (one download of
 /// each volume); the blend is one [`Backend::channel_affine`]:
 /// `lerp(x, (x − μᵢ)/σᵢ·σᵣ + μᵣ, f) = x·(1 − f + f·σᵣ/σᵢ) + f·(μᵣ − μᵢ·σᵣ/σᵢ)`.
-pub fn adain_filter<B: Backend>(be: &B, latents: &Vol<B>, reference: &Vol<B>, factor: f32) -> Result<Vol<B>> {
+pub fn adain_filter<B: Backend>(
+    be: &B,
+    latents: &Vol<B>,
+    reference: &Vol<B>,
+    factor: f32,
+) -> Result<Vol<B>> {
     if latents.c != reference.c {
         return Err(Error::Config(format!(
             "AdaIN: {} channels against a {}-channel reference",
@@ -74,7 +83,10 @@ pub fn adain_filter<B: Backend>(be: &B, latents: &Vol<B>, reference: &Vol<B>, fa
         )));
     }
     let c = latents.c;
-    let (ni, nr) = (latents.t * latents.h * latents.w, reference.t * reference.h * reference.w);
+    let (ni, nr) = (
+        latents.t * latents.h * latents.w,
+        reference.t * reference.h * reference.w,
+    );
     let si = channel_std_mean(&be.download(&latents.buf)[..c * ni], c, ni);
     let sr = channel_std_mean(&be.download(&reference.buf)[..c * nr], c, nr);
     let f = factor as f64;
@@ -87,7 +99,14 @@ pub fn adain_filter<B: Backend>(be: &B, latents: &Vol<B>, reference: &Vol<B>, fa
     let out = be.alloc(c * ni);
     // Activation buffers, not tables: `channel_affine` reads its scale and
     // shift in the backend's activation precision.
-    be.channel_affine(&latents.buf, c, ni, &be.upload(&scale), Some(&be.upload(&shift)), &out);
+    be.channel_affine(
+        &latents.buf,
+        c,
+        ni,
+        &be.upload(&scale),
+        Some(&be.upload(&shift)),
+        &out,
+    );
     Ok(Vol {
         buf: out,
         c,
@@ -99,7 +118,12 @@ pub fn adain_filter<B: Backend>(be: &B, latents: &Vol<B>, reference: &Vol<B>, fa
 
 /// The upsampler, then the options, on denormalised latents `x`: the latent
 /// half of `LTX2LatentUpsamplePipeline.__call__` (`output_type="latent"`).
-pub fn upsample<B: Backend>(be: &B, up: &LatentUpsampler<B>, x: &Vol<B>, opts: &UpsampleOptions) -> Result<Vol<B>> {
+pub fn upsample<B: Backend>(
+    be: &B,
+    up: &LatentUpsampler<B>,
+    x: &Vol<B>,
+    opts: &UpsampleOptions,
+) -> Result<Vol<B>> {
     opts.validate()?;
     let y = up.forward(be, x)?;
     let y = if opts.adain_factor > 0.0 {

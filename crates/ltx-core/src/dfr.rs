@@ -38,7 +38,11 @@ pub const SNAP_CONDITIONING_FPS_ABOVE: f32 = 30.0;
 
 /// The fps the transformer sees for a playback rate.
 pub fn conditioning_fps(playback: f32) -> f32 {
-    if playback > SNAP_CONDITIONING_FPS_ABOVE { MAX_CONDITIONING_FPS } else { playback }
+    if playback > SNAP_CONDITIONING_FPS_ABOVE {
+        MAX_CONDITIONING_FPS
+    } else {
+        playback
+    }
 }
 
 /// One tile's extent along an axis: `[start, end)` and the overlap with the
@@ -89,7 +93,9 @@ impl EpilogueTile {
     /// `frame_mask[:, None, None] * height_mask[None, :, None] *
     /// width_mask[None, None, :]`, flattened `(f, h, w)`.
     pub fn blend_weight(&self) -> Vec<f32> {
-        let mut out = Vec::with_capacity(self.frame_mask.len() * self.height_mask.len() * self.width_mask.len());
+        let mut out = Vec::with_capacity(
+            self.frame_mask.len() * self.height_mask.len() * self.width_mask.len(),
+        );
         for &f in &self.frame_mask {
             for &h in &self.height_mask {
                 let fh = f * h;
@@ -146,7 +152,10 @@ pub fn resolve_canvas(num_frames: usize, tcr: usize) -> Result<Canvas> {
     }
     let content = num_frames - 1;
     if content < tcr {
-        return Err(Error::Geometry(format!("The DFR canvas needs at least {} pixel frames", tcr + 1)));
+        return Err(Error::Geometry(format!(
+            "The DFR canvas needs at least {} pixel frames",
+            tcr + 1
+        )));
     }
     let segment = choose_segment_length(content, tcr);
     let padded = content + (segment - content % segment) % segment;
@@ -161,7 +170,9 @@ pub fn resolve_canvas(num_frames: usize, tcr: usize) -> Result<Canvas> {
 /// A pixel frame on a latent border → its latent index.
 pub fn pixel_to_latent_index(pixel_frame: usize, tcr: usize) -> Result<usize> {
     if !pixel_frame.is_multiple_of(tcr) {
-        return Err(Error::Geometry(format!("Pixel frame {pixel_frame} is not on the x{tcr} latent border")));
+        return Err(Error::Geometry(format!(
+            "Pixel frame {pixel_frame} is not on the x{tcr} latent border"
+        )));
     }
     Ok(pixel_frame / tcr)
 }
@@ -170,12 +181,21 @@ pub fn pixel_to_latent_index(pixel_frame: usize, tcr: usize) -> Result<usize> {
 /// dim_size − 1`), dealing segments out so the leading tiles take the
 /// remainder; each tile but the first reaches `overlap` cells back before
 /// the boundary it resumes after (its `left_ramp`).
-pub fn split_canvas_at_seams(seams: &[usize], num_tiles: usize, overlap: usize, dim_size: usize) -> Result<Vec<Interval>> {
+pub fn split_canvas_at_seams(
+    seams: &[usize],
+    num_tiles: usize,
+    overlap: usize,
+    dim_size: usize,
+) -> Result<Vec<Interval>> {
     if seams.len() < 2 || seams[0] != 0 {
-        return Err(Error::Geometry(format!("`seams` must start at 0 and hold at least one segment, got {seams:?}")));
+        return Err(Error::Geometry(format!(
+            "`seams` must start at 0 and hold at least one segment, got {seams:?}"
+        )));
     }
     if seams.windows(2).any(|w| w[1] <= w[0]) {
-        return Err(Error::Geometry(format!("`seams` must be strictly increasing, got {seams:?}")));
+        return Err(Error::Geometry(format!(
+            "`seams` must be strictly increasing, got {seams:?}"
+        )));
     }
     if dim_size == 0 || *seams.last().unwrap() != dim_size - 1 {
         return Err(Error::Geometry(format!(
@@ -185,7 +205,9 @@ pub fn split_canvas_at_seams(seams: &[usize], num_tiles: usize, overlap: usize, 
         )));
     }
     if num_tiles < 1 {
-        return Err(Error::Geometry(format!("`num_tiles` must be >= 1, got {num_tiles}")));
+        return Err(Error::Geometry(format!(
+            "`num_tiles` must be >= 1, got {num_tiles}"
+        )));
     }
     let segments = seams.len() - 1;
     let num_tiles = num_tiles.min(segments);
@@ -195,7 +217,11 @@ pub fn split_canvas_at_seams(seams: &[usize], num_tiles: usize, overlap: usize, 
     for t in 0..num_tiles {
         let count = base + usize::from(t < rem);
         let resume = seams[cursor] + 1;
-        let start = if t == 0 { 0 } else { resume.saturating_sub(overlap) };
+        let start = if t == 0 {
+            0
+        } else {
+            resume.saturating_sub(overlap)
+        };
         cursor += count;
         out.push(Interval {
             start,
@@ -211,13 +237,20 @@ pub fn split_canvas_at_seams(seams: &[usize], num_tiles: usize, overlap: usize, 
 /// windows. `seam_positions` are the round's keyframe pixel positions
 /// (strictly increasing, ending at `num_frames − 1`); the overlap is one
 /// segment plus the shared seam cell.
-pub fn temporal_tile_plan(seam_positions: &[usize], num_frames: usize, num_tiles: usize, tcr: usize) -> Result<Vec<TemporalTile>> {
+pub fn temporal_tile_plan(
+    seam_positions: &[usize],
+    num_frames: usize,
+    num_tiles: usize,
+    tcr: usize,
+) -> Result<Vec<TemporalTile>> {
     let mut seams = vec![0usize];
     for &p in seam_positions {
         seams.push(pixel_to_latent_index(p, tcr)?);
     }
     if seams.len() < 2 {
-        return Err(Error::Geometry("temporal tile plan: no seam positions".into()));
+        return Err(Error::Geometry(
+            "temporal tile plan: no seam positions".into(),
+        ));
     }
     let latent_length = (num_frames - 1) / tcr + 1;
     let overlap = seams[1] - seams[0] + 1;
@@ -225,10 +258,18 @@ pub fn temporal_tile_plan(seam_positions: &[usize], num_frames: usize, num_tiles
     for iv in split_canvas_at_seams(&seams, num_tiles, overlap, latent_length)? {
         let pixel_start = iv.start * tcr;
         let pixel_end = (iv.end - 1) * tcr;
-        let anchors: Vec<usize> =
-            seam_positions.iter().copied().filter(|&p| pixel_start <= p && p <= pixel_end).collect();
+        let anchors: Vec<usize> = seam_positions
+            .iter()
+            .copied()
+            .filter(|&p| pixel_start <= p && p <= pixel_end)
+            .collect();
         let mut marks = vec![pixel_start];
-        marks.extend(seam_positions.iter().copied().filter(|&p| pixel_start < p && p <= pixel_end));
+        marks.extend(
+            seam_positions
+                .iter()
+                .copied()
+                .filter(|&p| pixel_start < p && p <= pixel_end),
+        );
         let slots = marks.windows(2).map(|w| (w[0] + w[1]) / 2).collect();
         tiles.push(TemporalTile {
             interval: iv,
@@ -321,7 +362,9 @@ pub fn trapezoidal_mask_1d(length: usize, left_ramp: usize, right_ramp: usize) -
 
 /// `rectangular_mask_1d`: the first `left_ramp` cells dropped, the rest 1.
 pub fn rectangular_mask_1d(length: usize, left_ramp: usize) -> Vec<f32> {
-    (0..length).map(|i| if i < left_ramp { 0.0 } else { 1.0 }).collect()
+    (0..length)
+        .map(|i| if i < left_ramp { 0.0 } else { 1.0 })
+        .collect()
 }
 
 /// `epilogue_tiles`: the spatial epilogue's tiling of a `(F, H, W)` latent
@@ -330,9 +373,17 @@ pub fn rectangular_mask_1d(length: usize, left_ramp: usize) -> Vec<f32> {
 /// masks, one segment plus the seam cell of run-up) when there are any,
 /// else blended. Short axes fall back to one tile; overlaps that do not
 /// fit are clamped (with a warning on stderr, as the reference logs).
-pub fn epilogue_tiles(latent_shape: (usize, usize, usize), frame_tiles: usize, frame_seams: &[usize]) -> Result<Vec<EpilogueTile>> {
+pub fn epilogue_tiles(
+    latent_shape: (usize, usize, usize),
+    frame_tiles: usize,
+    frame_seams: &[usize],
+) -> Result<Vec<EpilogueTile>> {
     let (frame_size, _, _) = latent_shape;
-    let frame_overlap = if frame_tiles > 1 && !frame_seams.is_empty() { frame_seams[0] + 1 } else { 0 };
+    let frame_overlap = if frame_tiles > 1 && !frame_seams.is_empty() {
+        frame_seams[0] + 1
+    } else {
+        0
+    };
     let mut axes = Vec::new();
     for (dim, tiles, overlap, name) in [
         (latent_shape.0, frame_tiles, frame_overlap, "frames"),
@@ -341,7 +392,9 @@ pub fn epilogue_tiles(latent_shape: (usize, usize, usize), frame_tiles: usize, f
     ] {
         let (mut t, mut o) = (tiles, overlap);
         if t > 1 && dim < t {
-            eprintln!("Spatial epilogue: latent {name} is {dim} cells, too short for {t} tiles; running this axis untiled.");
+            eprintln!(
+                "Spatial epilogue: latent {name} is {dim} cells, too short for {t} tiles; running this axis untiled."
+            );
             t = 1;
             o = 0;
         } else if t > 1 && o > dim - t {
@@ -354,7 +407,11 @@ pub fn epilogue_tiles(latent_shape: (usize, usize, usize), frame_tiles: usize, f
         axes.push((dim, t, o));
     }
     let (_, ft, fo) = axes[0];
-    let mut interior: Vec<usize> = frame_seams.iter().copied().filter(|&c| 0 < c && c + 1 < frame_size).collect();
+    let mut interior: Vec<usize> = frame_seams
+        .iter()
+        .copied()
+        .filter(|&c| 0 < c && c + 1 < frame_size)
+        .collect();
     interior.sort_unstable();
     interior.dedup();
     let seam_cut = ft > 1 && !interior.is_empty();
@@ -401,12 +458,20 @@ pub fn epilogue_tiles(latent_shape: (usize, usize, usize), frame_tiles: usize, f
 /// tokens, `1 / n` for a conditioning token kept by `n` tiles) and
 /// positions rebased on the tile's own first base token. `video_coords` is
 /// `[3][N][2]` with the `lf·lh·lw` base tokens first.
-pub fn video_tile_plan(tiles: &[EpilogueTile], video_coords: &[f32], lf: usize, lh: usize, lw: usize) -> Result<Vec<TokenPlan>> {
+pub fn video_tile_plan(
+    tiles: &[EpilogueTile],
+    video_coords: &[f32],
+    lf: usize,
+    lh: usize,
+    lw: usize,
+) -> Result<Vec<TokenPlan>> {
     let n = video_coords.len() / 6;
     let per_frame = lh * lw;
     let nb = lf * per_frame;
     if n < nb {
-        return Err(Error::Geometry(format!("video tile plan: {n} tokens, {nb} base tokens")));
+        return Err(Error::Geometry(format!(
+            "video tile plan: {n} tokens, {nb} base tokens"
+        )));
     }
     let c = |d: usize, r: usize, k: usize| video_coords[(d * n + r) * 2 + k];
     let mut bases = Vec::new();
@@ -414,7 +479,9 @@ pub fn video_tile_plan(tiles: &[EpilogueTile], video_coords: &[f32], lf: usize, 
     let mut kept = Vec::new();
     for t in tiles {
         if t.frames.end > lf || t.heights.end > lh || t.widths.end > lw {
-            return Err(Error::Geometry("video tile plan: a tile leaves the latent grid".into()));
+            return Err(Error::Geometry(
+                "video tile plan: a tile leaves the latent grid".into(),
+            ));
         }
         let mut base = Vec::with_capacity(t.frames.len() * t.heights.len() * t.widths.len());
         for f in t.frames.clone() {
@@ -432,13 +499,22 @@ pub fn video_tile_plan(tiles: &[EpilogueTile], video_coords: &[f32], lf: usize, 
                 ends[d] = ends[d].max(c(d, r, 1));
             }
         }
-        let keep: Vec<bool> = (nb..n).map(|r| (0..3).all(|d| c(d, r, 0) < ends[d] && c(d, r, 1) > starts[d])).collect();
+        let keep: Vec<bool> = (nb..n)
+            .map(|r| (0..3).all(|d| c(d, r, 0) < ends[d] && c(d, r, 1) > starts[d]))
+            .collect();
         bases.push(base);
         starts_all.push(starts);
         kept.push(keep);
     }
-    let counts: Vec<usize> = (0..n - nb).map(|j| kept.iter().filter(|k| k[j]).count()).collect();
-    let unclaimed: Vec<usize> = counts.iter().enumerate().filter(|(_, c)| **c == 0).map(|(j, _)| j).collect();
+    let counts: Vec<usize> = (0..n - nb)
+        .map(|j| kept.iter().filter(|k| k[j]).count())
+        .collect();
+    let unclaimed: Vec<usize> = counts
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c == 0)
+        .map(|(j, _)| j)
+        .collect();
     if !unclaimed.is_empty() {
         return Err(Error::Geometry(format!(
             "Conditioning tokens {unclaimed:?} fall outside every tile, so no tile would denoise them. Their RoPE position lies off the canvas the tiling covers."
@@ -462,7 +538,11 @@ pub fn video_tile_plan(tiles: &[EpilogueTile], video_coords: &[f32], lf: usize, 
                 coords[(d * m + i) * 2 + 1] = c(d, r, 1) - starts[d];
             }
         }
-        plan.push(TokenPlan { keep, weights, coords });
+        plan.push(TokenPlan {
+            keep,
+            weights,
+            coords,
+        });
     }
     Ok(plan)
 }
@@ -488,7 +568,9 @@ pub fn audio_window_for_tile(
     latents_per_second: f64,
 ) -> (Vec<f32>, usize) {
     let src = audio.len() / d;
-    let n = crate::plan::round_half_even(tile_frames as f64 / conditioning_fps as f64 * latents_per_second) as usize;
+    let n = crate::plan::round_half_even(
+        tile_frames as f64 / conditioning_fps as f64 * latents_per_second,
+    ) as usize;
     // Python floats (f64), then a float32 arange: `start + (span / n) · i`
     // is a float32 tensor op with the scalars rounded to f32.
     let start = pixel_start as f64 / playback_fps as f64 / source_seconds * src as f64;
@@ -519,10 +601,15 @@ pub fn ancestral_coefficients(sigma: f32, sigma_next: f32, eta: f32) -> Option<(
     let alpha_ip1 = 1.0 - sigma_next;
     let alpha_down = 1.0 - sigma_down;
     let r = sigma_down / sigma;
-    let renoise = (sigma_next * sigma_next - sigma_down * sigma_down * alpha_ip1 * alpha_ip1 / (alpha_down * alpha_down + 1e-12))
+    let renoise = (sigma_next * sigma_next
+        - sigma_down * sigma_down * alpha_ip1 * alpha_ip1 / (alpha_down * alpha_down + 1e-12))
         .max(0.0)
         .sqrt();
-    Some((r, alpha_ip1 / (alpha_down + 1e-12), if eta > 0.0 { renoise } else { 0.0 }))
+    Some((
+        r,
+        alpha_ip1 / (alpha_down + 1e-12),
+        if eta > 0.0 { renoise } else { 0.0 },
+    ))
 }
 
 /// Pillow's `Image.resize(…, LANCZOS)` of an 8-bit RGB image (`[h][w][3]`)
@@ -534,8 +621,18 @@ pub fn ancestral_coefficients(sigma: f32, sigma_next: f32, eta: f32) -> Option<(
 pub fn pil_lanczos_rgb8(src: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
     const PREC: u32 = 22;
     fn lanczos(x: f64) -> f64 {
-        let sinc = |x: f64| if x == 0.0 { 1.0 } else { (x * std::f64::consts::PI).sin() / (x * std::f64::consts::PI) };
-        if (-3.0..3.0).contains(&x) { sinc(x) * sinc(x / 3.0) } else { 0.0 }
+        let sinc = |x: f64| {
+            if x == 0.0 {
+                1.0
+            } else {
+                (x * std::f64::consts::PI).sin() / (x * std::f64::consts::PI)
+            }
+        };
+        if (-3.0..3.0).contains(&x) {
+            sinc(x) * sinc(x / 3.0)
+        } else {
+            0.0
+        }
     }
     // `precompute_coeffs` + `normalize_coeffs_8bpc`: (xmin, taps) per output.
     let coeffs = |in_size: usize, out_size: usize| -> Vec<(usize, Vec<i64>)> {
@@ -548,7 +645,9 @@ pub fn pil_lanczos_rgb8(src: &[u8], w: usize, h: usize, ow: usize, oh: usize) ->
                 let ss = 1.0 / filterscale;
                 let xmin = ((center - support + 0.5) as i64).max(0) as usize;
                 let xmax = ((center + support + 0.5) as i64).min(in_size as i64) as usize - xmin;
-                let mut k: Vec<f64> = (0..xmax).map(|x| lanczos((x as f64 + xmin as f64 - center + 0.5) * ss)).collect();
+                let mut k: Vec<f64> = (0..xmax)
+                    .map(|x| lanczos((x as f64 + xmin as f64 - center + 0.5) * ss))
+                    .collect();
                 let ww: f64 = k.iter().sum();
                 if ww != 0.0 {
                     for v in &mut k {
@@ -559,7 +658,11 @@ pub fn pil_lanczos_rgb8(src: &[u8], w: usize, h: usize, ow: usize, oh: usize) ->
                     .iter()
                     .map(|&v| {
                         let f = (1u64 << PREC) as f64;
-                        if v < 0.0 { (-0.5 + v * f) as i32 as i64 } else { (0.5 + v * f) as i32 as i64 }
+                        if v < 0.0 {
+                            (-0.5 + v * f) as i32 as i64
+                        } else {
+                            (0.5 + v * f) as i32 as i64
+                        }
                     })
                     .collect();
                 (xmin, q)

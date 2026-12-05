@@ -14,7 +14,6 @@ use crate::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-
 pub trait WeightSource {
     /// The tensor as f32, checked against `shape` (size-1 dims are ignored,
     /// so a Conv3d `[o, i, 1, 1, 1]` may be asked for as `[o, i]`).
@@ -522,7 +521,6 @@ pub fn manifest_params(m: &Manifest) -> usize {
     m.iter().map(|(_, s)| s.iter().product::<usize>()).sum()
 }
 
-
 #[cfg(test)]
 mod index_tests {
     use super::*;
@@ -533,7 +531,9 @@ mod index_tests {
         std::fs::create_dir_all(&d).unwrap();
         let t = |name: &str, key: &str, v: f32| {
             let data = v.to_le_bytes().to_vec();
-            let view = safetensors::tensor::TensorView::new(safetensors::Dtype::F32, vec![1], &data).unwrap();
+            let view =
+                safetensors::tensor::TensorView::new(safetensors::Dtype::F32, vec![1], &data)
+                    .unwrap();
             safetensors::serialize_to_file([(key, view)], None, &d.join(name)).unwrap();
         };
         t("m-00001-of-00002.safetensors", "a", 1.0);

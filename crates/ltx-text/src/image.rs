@@ -122,7 +122,11 @@ fn coeffs(input: usize, output: usize, r: Resampler) -> Coeffs {
                 .collect()
         })
         .collect();
-    Coeffs { xmin: xmins, w, precision }
+    Coeffs {
+        xmin: xmins,
+        w,
+        precision,
+    }
 }
 
 fn clip8(acc: i64, precision: u32) -> u8 {
@@ -149,7 +153,11 @@ pub fn resize(img: &Rgb8, width: usize, height: usize, r: Resampler) -> Rgb8 {
                 }
             }
         }
-        cur = Rgb8 { width, height: cur.height, data: out };
+        cur = Rgb8 {
+            width,
+            height: cur.height,
+            data: out,
+        };
     }
     if height != cur.height {
         let c = coeffs(cur.height, height, r);
@@ -165,7 +173,11 @@ pub fn resize(img: &Rgb8, width: usize, height: usize, r: Resampler) -> Rgb8 {
                 out[y * stride + i] = clip8(acc, c.precision);
             }
         }
-        cur = Rgb8 { width: cur.width, height, data: out };
+        cur = Rgb8 {
+            width: cur.width,
+            height,
+            data: out,
+        };
     }
     cur
 }
@@ -174,7 +186,10 @@ pub fn resize(img: &Rgb8, width: usize, height: usize, r: Resampler) -> Rgb8 {
 /// with PIL bicubic, the other side truncated.
 pub fn prepare_enhance_image(img: &Rgb8, long_side: usize) -> Rgb8 {
     let scale = long_side as f64 / img.width.max(img.height) as f64;
-    let (w, h) = ((img.width as f64 * scale) as usize, (img.height as f64 * scale) as usize);
+    let (w, h) = (
+        (img.width as f64 * scale) as usize,
+        (img.height as f64 * scale) as usize,
+    );
     if (w, h) == (img.width, img.height) {
         return img.clone();
     }
@@ -196,7 +211,9 @@ pub fn aspect_ratio_preserving_size(
     let mut th = ((factor * height as f64) / side as f64).floor() as usize * side;
     let mut tw = ((factor * width as f64) / side as f64).floor() as usize * side;
     if th == 0 && tw == 0 {
-        return Err(Error::Msg(format!("Gemma 4 image processor: {height}x{width} resizes to 0x0")));
+        return Err(Error::Msg(format!(
+            "Gemma 4 image processor: {height}x{width} resizes to 0x0"
+        )));
     }
     let max_side = (max_patches / (pooling * pooling)) * side;
     if th == 0 {
@@ -263,17 +280,25 @@ impl ImageProcessor {
             max_soft_tokens: u("max_soft_tokens", d.max_soft_tokens),
             pooling: u("pooling_kernel_size", d.pooling),
         };
-        for (k, want) in [("do_normalize", false), ("do_rescale", true), ("do_resize", true)] {
+        for (k, want) in [
+            ("do_normalize", false),
+            ("do_rescale", true),
+            ("do_resize", true),
+        ] {
             if let Some(b) = v.get(k).and_then(|x| x.as_bool())
                 && b != want
             {
-                return Err(Error::Config(format!("Gemma 4 image processor: `{k}` = {b} is not ported")));
+                return Err(Error::Config(format!(
+                    "Gemma 4 image processor: `{k}` = {b} is not ported"
+                )));
             }
         }
         if let Some(r) = v.get("resample").and_then(|x| x.as_u64())
             && r != 3
         {
-            return Err(Error::Config(format!("Gemma 4 image processor: resample {r} (only bicubic, 3)")));
+            return Err(Error::Config(format!(
+                "Gemma 4 image processor: resample {r} (only bicubic, 3)"
+            )));
         }
         Ok(p)
     }
@@ -281,7 +306,13 @@ impl ImageProcessor {
     /// The resized image the processor patchifies.
     pub fn resize(&self, img: &Rgb8) -> Result<Rgb8> {
         let max_patches = self.max_soft_tokens * self.pooling * self.pooling;
-        let (h, w) = aspect_ratio_preserving_size(img.height, img.width, self.patch, max_patches, self.pooling)?;
+        let (h, w) = aspect_ratio_preserving_size(
+            img.height,
+            img.width,
+            self.patch,
+            max_patches,
+            self.pooling,
+        )?;
         Ok(if (w, h) == (img.width, img.height) {
             img.clone()
         } else {

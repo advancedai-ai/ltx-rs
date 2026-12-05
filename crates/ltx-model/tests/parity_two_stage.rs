@@ -25,8 +25,11 @@ use std::path::PathBuf;
 const TOL: f32 = 2e-3;
 
 fn open(name: &str) -> SafetensorsDir {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
-    SafetensorsDir::open(&p).unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    SafetensorsDir::open(&p)
+        .unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
 }
 
 fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
@@ -37,28 +40,56 @@ fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
 fn rel(what: &str, a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len(), "{what}: lengths");
     let scale = b.iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
-    let e = a
-        .iter()
-        .zip(b)
-        .fold(0f32, |m, (x, y)| if (x - y).is_nan() { f32::INFINITY } else { m.max((x - y).abs()) })
-        / scale;
+    let e = a.iter().zip(b).fold(0f32, |m, (x, y)| {
+        if (x - y).is_nan() {
+            f32::INFINITY
+        } else {
+            m.max((x - y).abs())
+        }
+    }) / scale;
     eprintln!("  {what}: {e:.2e}");
     e
 }
 
 fn pipeline(be: &Cpu) -> Pipeline<Cpu> {
     Pipeline {
-        dit: LtxDit::load(be, LtxDitConfig::tiny(), &open("dit_tiny.safetensors"), &LoadOptions::default())
+        dit: LtxDit::load(
+            be,
+            LtxDitConfig::tiny(),
+            &open("dit_tiny.safetensors"),
+            &LoadOptions::default(),
+        )
+        .unwrap(),
+        vae: VideoVae::load(
+            be,
+            VaeConfig::tiny(),
+            &open("vae_tiny.safetensors"),
+            true,
+            true,
+        )
+        .unwrap(),
+        audio_vae: Some(
+            AudioVae::load(
+                be,
+                AudioVaeConfig::tiny(),
+                &open("audio_vae_tiny.safetensors"),
+            )
             .unwrap(),
-        vae: VideoVae::load(be, VaeConfig::tiny(), &open("vae_tiny.safetensors"), true, true).unwrap(),
-        audio_vae: Some(AudioVae::load(be, AudioVaeConfig::tiny(), &open("audio_vae_tiny.safetensors")).unwrap()),
-        vocoder: Some(Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap()),
+        ),
+        vocoder: Some(
+            Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap(),
+        ),
     }
 }
 
 /// The tiny connectors' context for the fixture's prompt (as parity_pipeline).
 fn context(be: &Cpu, fx: &SafetensorsDir) -> ltx_model::connectors::TextContext<Cpu> {
-    let conn = Connectors::load(be, &open("text_connectors_tiny.safetensors"), ConnectorsConfig::tiny()).unwrap();
+    let conn = Connectors::load(
+        be,
+        &open("text_connectors_tiny.safetensors"),
+        ConnectorsConfig::tiny(),
+    )
+    .unwrap();
     let (stacked, s) = get(fx, "prompt.stacked");
     let (mask, _) = get(fx, "prompt.mask");
     let (t, cl) = (s[0], s[1]);
@@ -88,8 +119,12 @@ fn two_stage_matches_diffusers() {
     let be = Cpu;
     let fx = open("two_stage_tiny.safetensors");
     let pipe = pipeline(&be);
-    let up = LatentUpsampler::load(&be, LatentUpsamplerConfig::tiny(), &open("latent_upsampler_tiny.safetensors"))
-        .unwrap();
+    let up = LatentUpsampler::load(
+        &be,
+        LatentUpsamplerConfig::tiny(),
+        &open("latent_upsampler_tiny.safetensors"),
+    )
+    .unwrap();
     let ctx = context(&be, &fx);
     let g = Geometry::new(128, 64, 17, 24.0).unwrap();
     let noise1 = (get(&fx, "s1.noise_video").0, get(&fx, "s1.noise_audio").0);
@@ -108,8 +143,14 @@ fn two_stage_matches_diffusers() {
         guidance: None,
         extras: Default::default(),
     };
-    let d1 = pipe.denoise(&be, &ctx, &r1, &mut Timings::default(), &mut |_, _| {}).unwrap();
-    worst = worst.max(rel("stage 1 latents", &d1.latents, &get(&fx, "s1.latents").0));
+    let d1 = pipe
+        .denoise(&be, &ctx, &r1, &mut Timings::default(), &mut |_, _| {})
+        .unwrap();
+    worst = worst.max(rel(
+        "stage 1 latents",
+        &d1.latents,
+        &get(&fx, "s1.latents").0,
+    ));
 
     // The upsample of the reference's own stage-1 latents.
     let d_ref = Denoised {
@@ -120,7 +161,11 @@ fn two_stage_matches_diffusers() {
         audio_frames: d1.audio_frames,
     };
     let upd = pipe.upsample_latents(&be, &up, &d_ref).unwrap();
-    worst = worst.max(rel("upsampled latents (normalised, packed)", &upd, &get(&fx, "up.packed").0));
+    worst = worst.max(rel(
+        "upsampled latents (normalised, packed)",
+        &upd,
+        &get(&fx, "up.packed").0,
+    ));
 
     // End to end.
     let req = Request {
@@ -136,11 +181,23 @@ fn two_stage_matches_diffusers() {
     };
     let mut steps = Vec::new();
     let d = pipe
-        .denoise_two_stage(&be, &ctx, &up, &req, &stage2, &mut Timings::default(), &mut |i, n| steps.push((i, n)))
+        .denoise_two_stage(
+            &be,
+            &ctx,
+            &up,
+            &req,
+            &stage2,
+            &mut Timings::default(),
+            &mut |i, n| steps.push((i, n)),
+        )
         .unwrap();
     assert_eq!(steps, (1..=7).map(|i| (i, 7)).collect::<Vec<_>>());
     assert_eq!(d.latent, (3, 2, 4));
-    worst = worst.max(rel("stage 2 latents", &d.latents, &get(&fx, "s2.latents").0));
+    worst = worst.max(rel(
+        "stage 2 latents",
+        &d.latents,
+        &get(&fx, "s2.latents").0,
+    ));
 
     let px = be.download(&pipe.decode_video(&be, &d).unwrap().buf);
     worst = worst.max(rel("decoded video", &px, &get(&fx, "decoded").0));
@@ -149,7 +206,15 @@ fn two_stage_matches_diffusers() {
 
     // generate_two_stage: the same clip, u8 frames at the full canvas.
     let out = pipe
-        .generate_two_stage(&be, &ctx, &up, &req, &stage2, &mut Timings::default(), &mut |_, _| {})
+        .generate_two_stage(
+            &be,
+            &ctx,
+            &up,
+            &req,
+            &stage2,
+            &mut Timings::default(),
+            &mut |_, _| {},
+        )
         .unwrap();
     assert_eq!((out.frames.t, out.frames.h, out.frames.w), (17, 64, 128));
     assert!(out.audio.is_some());
@@ -159,7 +224,10 @@ fn two_stage_matches_diffusers() {
 /// Half canvases off the 32-pixel grid are refused.
 #[test]
 fn two_stage_needs_a_64_pixel_grid() {
-    assert!(ltx_model::pipeline::two_stage_half(&Geometry::new(832, 480, 121, 24.0).unwrap()).is_err());
-    let h = ltx_model::pipeline::two_stage_half(&Geometry::new(896, 512, 121, 24.0).unwrap()).unwrap();
+    assert!(
+        ltx_model::pipeline::two_stage_half(&Geometry::new(832, 480, 121, 24.0).unwrap()).is_err()
+    );
+    let h =
+        ltx_model::pipeline::two_stage_half(&Geometry::new(896, 512, 121, 24.0).unwrap()).unwrap();
     assert_eq!((h.width, h.height), (448, 256));
 }

@@ -1062,14 +1062,41 @@ impl<B: Backend> LtxDit<B> {
         let inner = h * hd;
         let eps = self.cfg.norm_eps;
         lin(be, &at.q, x, n, Act::None, &ws.tq);
-        be.rms_norm(&ws.tq, n, inner, Some(&at.norm_q), Modulation::None, eps, &ws.qn);
+        be.rms_norm(
+            &ws.tq,
+            n,
+            inner,
+            Some(&at.norm_q),
+            Modulation::None,
+            eps,
+            &ws.qn,
+        );
         lin(be, &at.k, x, n, Act::None, &ws.tk);
-        be.rms_norm(&ws.tk, n, inner, Some(&at.norm_k), Modulation::None, eps, &ws.kn);
+        be.rms_norm(
+            &ws.tk,
+            n,
+            inner,
+            Some(&at.norm_k),
+            Modulation::None,
+            eps,
+            &ws.kn,
+        );
         be.head_split_rope_heads(&ws.qn, n, inner, 0, h, hd, &rope.0, &rope.1, hd, &ws.tq);
         be.head_split_rope_heads(&ws.kn, n, inner, 0, h, hd, &rope.0, &rope.1, hd, &ws.tk);
         lin(be, &at.v, x, n, Act::None, &ws.tv);
         be.head_split(&ws.tv, n, inner, 0, h, hd, None, None, &ws.qn);
-        be.attention_grouped(&ws.tq, &ws.tk, &ws.qn, h, h, n, hd, &mask.groups, &mask.weights, &ws.kn);
+        be.attention_grouped(
+            &ws.tq,
+            &ws.tk,
+            &ws.qn,
+            h,
+            h,
+            n,
+            hd,
+            &mask.groups,
+            &mask.weights,
+            &ws.kn,
+        );
         if let Some(g) = &at.gate {
             lin(be, g, x, n, Act::None, &ws.logits);
             be.head_gate(&ws.kn, n, h, hd, &ws.logits);
@@ -1080,7 +1107,15 @@ impl<B: Backend> LtxDit<B> {
     /// A perturbed self-attention (`LTX2PerturbedAttnProcessor` with every
     /// row perturbed): `out = to_out(gate(to_v(x)))`, the gate logits still
     /// taken from `x`; no Q / K, no attention.
-    fn attention_perturbed(&self, be: &B, at: &Attn<B>, x: &B::Buf, n: usize, ws: &Ws<B>, out: &B::Buf) {
+    fn attention_perturbed(
+        &self,
+        be: &B,
+        at: &Attn<B>,
+        x: &B::Buf,
+        n: usize,
+        ws: &Ws<B>,
+        out: &B::Buf,
+    ) {
         let (h, hd) = (at.heads, at.head_dim);
         lin(be, &at.v, x, n, Act::None, &ws.kn);
         if let Some(g) = &at.gate {

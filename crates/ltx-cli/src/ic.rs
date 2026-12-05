@@ -15,7 +15,9 @@ use ltx_core::{
     weights::{SafetensorsDir, WeightSource},
 };
 use ltx_model::pipeline::{FrameCondition, GuidanceScales, Timings};
-use ltx_model::pipeline_ic::{HdrRequest, IcRequest, PixelMask, Reference, hdr_to_srgb8, scene_context};
+use ltx_model::pipeline_ic::{
+    HdrRequest, IcRequest, PixelMask, Reference, hdr_to_srgb8, scene_context,
+};
 use std::path::{Path, PathBuf};
 
 /// `FILE[:STRENGTH]` (the last `:` splits when what follows parses).
@@ -57,7 +59,10 @@ impl RefArgs {
         for (p, _) in self.loras() {
             let src = SafetensorsDir::open(&p).with_context(|| format!("LoRA {}", p.display()))?;
             if let Some(v) = src.metadata("reference_downscale_factor") {
-                let d: usize = v.trim().parse().with_context(|| format!("{}: reference_downscale_factor {v}", p.display()))?;
+                let d: usize = v
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("{}: reference_downscale_factor {v}", p.display()))?;
                 eprintln!("reference_downscale_factor {d} (from {})", p.display());
                 return Ok(d);
             }
@@ -74,7 +79,11 @@ impl RefArgs {
                 let keep = f.t.min(g.frames);
                 let keep = (keep - 1) / 8 * 8 + 1;
                 if keep < f.t {
-                    eprintln!("reference {}: {} frames, using the first {keep}", p.display(), f.t);
+                    eprintln!(
+                        "reference {}: {} frames, using the first {keep}",
+                        p.display(),
+                        f.t
+                    );
                 }
                 Ok(Reference {
                     frames: f.slice(0, keep),
@@ -120,8 +129,17 @@ pub fn ic<B: Backend>(
     let mask = attention_mask
         .map(|p| -> Result<PixelMask> {
             let f = read_video(p)?;
-            let data = f.data.chunks(3).map(|c| (c[0] as f32 + c[1] as f32 + c[2] as f32) / (3.0 * 255.0)).collect();
-            Ok(PixelMask { f: f.t, h: f.h, w: f.w, data })
+            let data = f
+                .data
+                .chunks(3)
+                .map(|c| (c[0] as f32 + c[1] as f32 + c[2] as f32) / (3.0 * 255.0))
+                .collect();
+            Ok(PixelMask {
+                f: f.t,
+                h: f.h,
+                w: f.w,
+                data,
+            })
         })
         .transpose()?;
     // The full ladder's shift counts every packed token: base, keyframes,
@@ -136,7 +154,9 @@ pub fn ic<B: Backend>(
         .collect();
     let ref_tokens: usize = references
         .iter()
-        .map(|rf| ((rf.frames.t - 1) / 8 + 1) * (g.height / downscale / 32) * (g.width / downscale / 32))
+        .map(|rf| {
+            ((rf.frames.t - 1) / 8 + 1) * (g.height / downscale / 32) * (g.width / downscale / 32)
+        })
         .sum();
     let schedule = a.schedule(ConditionPlan::new(&g, &c)?.tokens() + ref_tokens)?;
     let m = models::load(
@@ -154,11 +174,18 @@ pub fn ic<B: Backend>(
         },
     )?;
     let mut m = m;
-    m.pipeline.dit.attn8 = a.attn8.parse().map_err(|e| anyhow::anyhow!("--attn8 {e}"))?;
+    m.pipeline.dit.attn8 = a
+        .attn8
+        .parse()
+        .map_err(|e| anyhow::anyhow!("--attn8 {e}"))?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
     let (scales, neg) = a.guidance(be, &m)?;
-    eprintln!("prompt encoded in {:.2}s; {} steps", t0.elapsed().as_secs_f64(), schedule.steps());
+    eprintln!(
+        "prompt encoded in {:.2}s; {} steps",
+        t0.elapsed().as_secs_f64(),
+        schedule.steps()
+    );
     let req = IcRequest {
         geometry: g,
         schedule,
@@ -176,13 +203,18 @@ pub fn ic<B: Backend>(
         negative: neg.as_ref(),
     };
     let mut t = Timings::default();
-    let d = m.pipeline.denoise_ic(be, &ctx, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
+    let d = m.pipeline.denoise_ic(be, &ctx, &req, &mut t, &mut |i, n| {
+        eprint!("\rstep {i}/{n}")
+    })?;
     eprintln!();
     let td = std::time::Instant::now();
     let px = m.pipeline.decode_video(be, &d)?;
     let frames = ltx_model::pipeline::to_frames(&be.download(&px.buf), px.t, px.h, px.w);
     t.decode_s = td.elapsed().as_secs_f64();
-    let (audio, rate) = match (!a.no_audio).then(|| m.pipeline.decode_audio(be, &d)).flatten() {
+    let (audio, rate) = match (!a.no_audio)
+        .then(|| m.pipeline.decode_audio(be, &d))
+        .flatten()
+    {
         Some((au, r)) => (Some(au), r),
         None => (None, 0),
     };
@@ -193,7 +225,9 @@ pub fn ic<B: Backend>(
 fn quant(w: &str) -> Result<WeightQuant> {
     match w {
         "native" => Ok(WeightQuant::Native),
-        other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}")),
+        other => other
+            .parse()
+            .map_err(|e| anyhow::anyhow!("--weights {other}: {e}")),
     }
 }
 
@@ -253,14 +287,24 @@ pub struct HdrArgs {
 /// `.npy` v1.0, little-endian float32, C order.
 pub fn write_npy(path: &Path, shape: &[usize], data: &[f32]) -> Result<()> {
     use std::io::Write;
-    let dims = shape.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", ");
-    let dims = if shape.len() == 1 { format!("{dims},") } else { dims };
+    let dims = shape
+        .iter()
+        .map(|d| d.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let dims = if shape.len() == 1 {
+        format!("{dims},")
+    } else {
+        dims
+    };
     let mut header = format!("{{'descr': '<f4', 'fortran_order': False, 'shape': ({dims}), }}");
     // Magic (6) + version (2) + length (2) + header + '\n' to a multiple of 64.
     let pad = 64 - (10 + header.len() + 1) % 64;
     header.push_str(&" ".repeat(pad % 64));
     header.push('\n');
-    let mut f = std::io::BufWriter::new(std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?);
+    let mut f = std::io::BufWriter::new(
+        std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?,
+    );
     f.write_all(b"\x93NUMPY\x01\x00")?;
     f.write_all(&(header.len() as u16).to_le_bytes())?;
     f.write_all(header.as_bytes())?;
@@ -272,8 +316,17 @@ pub fn write_npy(path: &Path, shape: &[usize], data: &[f32]) -> Result<()> {
 }
 
 pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
-    let (w, h, f) = if a.synthetic { (64, 64, 17) } else { (768, 512, 121) };
-    let g = Geometry::new(a.width.unwrap_or(w), a.height.unwrap_or(h), a.frames.unwrap_or(f), a.fps)?;
+    let (w, h, f) = if a.synthetic {
+        (64, 64, 17)
+    } else {
+        (768, 512, 121)
+    };
+    let g = Geometry::new(
+        a.width.unwrap_or(w),
+        a.height.unwrap_or(h),
+        a.frames.unwrap_or(f),
+        a.fps,
+    )?;
     let downscale = a.refs.downscale()?;
     let references = a.refs.references(&g)?;
     if references.is_empty() {
@@ -281,7 +334,9 @@ pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
     }
     let ref_tokens: usize = references
         .iter()
-        .map(|rf| ((rf.frames.t - 1) / 8 + 1) * (g.height / downscale / 32) * (g.width / downscale / 32))
+        .map(|rf| {
+            ((rf.frames.t - 1) / 8 + 1) * (g.height / downscale / 32) * (g.width / downscale / 32)
+        })
         .sum();
     let schedule = parse_sigmas(&a.sigmas, g.video_tokens() + ref_tokens)?;
     let m = models::load(
@@ -302,15 +357,19 @@ pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
     let (dv, da) = (cfg.inner(), cfg.audio_inner());
     let scene = match &a.scene_emb {
         Some(p) => {
-            let src = SafetensorsDir::open(p).with_context(|| format!("scene embeddings {}", p.display()))?;
+            let src = SafetensorsDir::open(p)
+                .with_context(|| format!("scene embeddings {}", p.display()))?;
             let read = |k: &str, d: usize| -> Result<(Vec<f32>, usize)> {
-                let s = src.shape(k).with_context(|| format!("{}: `{k}`", p.display()))?;
+                let s = src
+                    .shape(k)
+                    .with_context(|| format!("{}: `{k}`", p.display()))?;
                 if s.last() != Some(&d) || s.iter().rev().skip(2).any(|&x| x != 1) {
                     bail!("{}: `{k}` is {s:?}, want [(1,) S, {d}]", p.display());
                 }
                 Ok((src.get(k, &s)?, s[s.len() - 2]))
             };
-            let ((v, sv), (au, sa)) = (read(&a.scene_video_key, dv)?, read(&a.scene_audio_key, da)?);
+            let ((v, sv), (au, sa)) =
+                (read(&a.scene_video_key, dv)?, read(&a.scene_audio_key, da)?);
             if sv != sa {
                 bail!("scene embeddings: {sv} video rows vs {sa} audio rows");
             }
@@ -340,7 +399,11 @@ pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
         guidance: Some(guidance),
     };
     let mut t = Timings::default();
-    let d = m.pipeline.denoise_hdr(be, &scene, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
+    let d = m
+        .pipeline
+        .denoise_hdr(be, &scene, &req, &mut t, &mut |i, n| {
+            eprint!("\rstep {i}/{n}")
+        })?;
     eprintln!();
     let td = std::time::Instant::now();
     let (lin, (ft, fh, fw)) = m.pipeline.decode_hdr(be, &d)?;
@@ -349,7 +412,10 @@ pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
     let npy = path_with(&a.out, ".npy");
     write_npy(&npy, &[ft, fh, fw, 3], &lin)?;
     let peak = lin.iter().fold(0f32, |m, v| m.max(*v));
-    eprintln!("wrote {} (linear HDR float32 [{ft}, {fh}, {fw}, 3], peak {peak:.2})", npy.display());
+    eprintln!(
+        "wrote {} (linear HDR float32 [{ft}, {fh}, {fw}, 3], peak {peak:.2})",
+        npy.display()
+    );
     let preview = Frames::new(ft, fh, fw, hdr_to_srgb8(&lin));
     write_outputs(&a.out, &preview, g.fps, None, 0)
 }
@@ -360,7 +426,10 @@ mod tests {
 
     #[test]
     fn file_strength_splits_on_a_number() {
-        assert_eq!(file_strength("a.safetensors:0.7"), (PathBuf::from("a.safetensors"), 0.7));
+        assert_eq!(
+            file_strength("a.safetensors:0.7"),
+            (PathBuf::from("a.safetensors"), 0.7)
+        );
         assert_eq!(file_strength("/x/a.y4m"), (PathBuf::from("/x/a.y4m"), 1.0));
         assert_eq!(file_strength("C:/x"), (PathBuf::from("C:/x"), 1.0));
     }
@@ -373,7 +442,11 @@ mod tests {
         let hl = u16::from_le_bytes([b[8], b[9]]) as usize;
         assert_eq!((10 + hl) % 64, 0);
         assert_eq!(b.len(), 10 + hl + 24);
-        assert!(std::str::from_utf8(&b[10..10 + hl]).unwrap().contains("'shape': (2, 3)"));
+        assert!(
+            std::str::from_utf8(&b[10..10 + hl])
+                .unwrap()
+                .contains("'shape': (2, 3)")
+        );
         std::fs::remove_file(&d).ok();
     }
 }

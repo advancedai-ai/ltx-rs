@@ -40,11 +40,14 @@ const TOL: f32 = 2e-3;
 const SIGMAS: [f32; 4] = [1.0, 0.9875, 0.725, 0.421875];
 
 fn path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
 }
 
 fn open(name: &str) -> SafetensorsDir {
-    SafetensorsDir::open(&path(name)).unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
+    SafetensorsDir::open(&path(name))
+        .unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
 }
 
 fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
@@ -55,11 +58,13 @@ fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
 fn rel(what: &str, a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len(), "{what}: lengths");
     let scale = b.iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
-    let e = a
-        .iter()
-        .zip(b)
-        .fold(0f32, |m, (x, y)| if (x - y).is_nan() { f32::INFINITY } else { m.max((x - y).abs()) })
-        / scale;
+    let e = a.iter().zip(b).fold(0f32, |m, (x, y)| {
+        if (x - y).is_nan() {
+            f32::INFINITY
+        } else {
+            m.max((x - y).abs())
+        }
+    }) / scale;
     eprintln!("  {what}: {e:.2e}");
     e
 }
@@ -72,15 +77,37 @@ fn frames(fx: &SafetensorsDir, name: &str) -> Frames {
 fn pipeline(be: &Cpu, dit_src: &dyn WeightSource) -> Pipeline<Cpu> {
     Pipeline {
         dit: LtxDit::load(be, LtxDitConfig::tiny(), dit_src, &LoadOptions::default()).unwrap(),
-        vae: VideoVae::load(be, VaeConfig::tiny(), &open("vae_tiny.safetensors"), true, true).unwrap(),
-        audio_vae: Some(AudioVae::load(be, AudioVaeConfig::tiny(), &open("audio_vae_tiny.safetensors")).unwrap()),
-        vocoder: Some(Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap()),
+        vae: VideoVae::load(
+            be,
+            VaeConfig::tiny(),
+            &open("vae_tiny.safetensors"),
+            true,
+            true,
+        )
+        .unwrap(),
+        audio_vae: Some(
+            AudioVae::load(
+                be,
+                AudioVaeConfig::tiny(),
+                &open("audio_vae_tiny.safetensors"),
+            )
+            .unwrap(),
+        ),
+        vocoder: Some(
+            Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap(),
+        ),
     }
 }
 
 /// A prompt's context: the connectors on the real rows of the stacked
 /// Gemma states (as `parity_pipeline`).
-fn context(be: &Cpu, conn: &Connectors<Cpu>, fx: &SafetensorsDir, stacked: &str, mask: &str) -> TextContext<Cpu> {
+fn context(
+    be: &Cpu,
+    conn: &Connectors<Cpu>,
+    fx: &SafetensorsDir,
+    stacked: &str,
+    mask: &str,
+) -> TextContext<Cpu> {
     let (stacked, s) = get(fx, stacked);
     let (mask, _) = get(fx, mask);
     let (t, cl) = (s[0], s[1]);
@@ -99,11 +126,7 @@ fn context(be: &Cpu, conn: &Connectors<Cpu>, fx: &SafetensorsDir, stacked: &str,
     conn.forward_stacked(be, &be.upload(&lm), n, t).unwrap()
 }
 
-fn i1_request<'a>(
-    fx: &SafetensorsDir,
-    noise_case: &str,
-    with_mask: bool,
-) -> IcRequest<'a, Cpu> {
+fn i1_request<'a>(fx: &SafetensorsDir, noise_case: &str, with_mask: bool) -> IcRequest<'a, Cpu> {
     let (am, s) = get(fx, "amask");
     IcRequest {
         geometry: Geometry::new(64, 64, 17, 24.0).unwrap(),
@@ -151,14 +174,36 @@ fn i1_request<'a>(
     }
 }
 
-fn check_ic(be: &Cpu, pipe: &Pipeline<Cpu>, ctx: &TextContext<Cpu>, fx: &SafetensorsDir, name: &str, req: &IcRequest<'_, Cpu>, decode: bool) {
+fn check_ic(
+    be: &Cpu,
+    pipe: &Pipeline<Cpu>,
+    ctx: &TextContext<Cpu>,
+    fx: &SafetensorsDir,
+    name: &str,
+    req: &IcRequest<'_, Cpu>,
+    decode: bool,
+) {
     eprintln!("case {name}:");
-    let d = pipe.denoise_ic(be, ctx, req, &mut Timings::default(), &mut |_, _| {}).unwrap();
-    let mut worst = rel("final latents", &d.latents, &get(fx, &format!("{name}.latents")).0);
-    worst = worst.max(rel("final audio latents", &d.audio, &get(fx, &format!("{name}.audio_latents")).0));
+    let d = pipe
+        .denoise_ic(be, ctx, req, &mut Timings::default(), &mut |_, _| {})
+        .unwrap();
+    let mut worst = rel(
+        "final latents",
+        &d.latents,
+        &get(fx, &format!("{name}.latents")).0,
+    );
+    worst = worst.max(rel(
+        "final audio latents",
+        &d.audio,
+        &get(fx, &format!("{name}.audio_latents")).0,
+    ));
     if decode {
         let px = pipe.decode_video(be, &d).unwrap();
-        worst = worst.max(rel("decoded video", &be.download(&px.buf), &get(fx, &format!("{name}.decoded")).0));
+        worst = worst.max(rel(
+            "decoded video",
+            &be.download(&px.buf),
+            &get(fx, &format!("{name}.decoded")).0,
+        ));
     }
     assert!(worst <= TOL, "case {name}: {worst:.3e} > {TOL:e}");
 }
@@ -171,18 +216,44 @@ fn ic_references_masked() {
     let be = Cpu;
     let fx = open("ic_tiny.safetensors");
     let pipe = pipeline(&be, &open("dit_tiny.safetensors"));
-    let conn = Connectors::load(&be, &open("text_connectors_tiny.safetensors"), ConnectorsConfig::tiny()).unwrap();
+    let conn = Connectors::load(
+        &be,
+        &open("text_connectors_tiny.safetensors"),
+        ConnectorsConfig::tiny(),
+    )
+    .unwrap();
     let ptx = open("pipeline_tiny.safetensors");
     let ctx = context(&be, &conn, &ptx, "prompt.stacked", "prompt.mask");
-    check_ic(&be, &pipe, &ctx, &fx, "i1", &i1_request(&fx, "i1", true), true);
+    check_ic(
+        &be,
+        &pipe,
+        &ctx,
+        &fx,
+        "i1",
+        &i1_request(&fx, "i1", true),
+        true,
+    );
 
     // Without the attention mask the same draws land elsewhere: the mask
     // is what the match measures.
     let d = pipe
-        .denoise_ic(&be, &ctx, &i1_request(&fx, "i1", false), &mut Timings::default(), &mut |_, _| {})
+        .denoise_ic(
+            &be,
+            &ctx,
+            &i1_request(&fx, "i1", false),
+            &mut Timings::default(),
+            &mut |_, _| {},
+        )
         .unwrap();
-    let e = rel("final latents without the mask", &d.latents, &get(&fx, "i1.latents").0);
-    assert!(e > 10.0 * TOL, "the attention mask changes nothing measurable ({e:.2e})");
+    let e = rel(
+        "final latents without the mask",
+        &d.latents,
+        &get(&fx, "i1.latents").0,
+    );
+    assert!(
+        e > 10.0 * TOL,
+        "the attention mask changes nothing measurable ({e:.2e})"
+    );
 }
 
 /// Guidance on, the shifted ladder over 15 tokens (12 base + 3 reference),
@@ -193,7 +264,12 @@ fn ic_guided_downscaled() {
     let be = Cpu;
     let fx = open("ic_tiny.safetensors");
     let pipe = pipeline(&be, &open("dit_tiny.safetensors"));
-    let conn = Connectors::load(&be, &open("text_connectors_tiny.safetensors"), ConnectorsConfig::tiny()).unwrap();
+    let conn = Connectors::load(
+        &be,
+        &open("text_connectors_tiny.safetensors"),
+        ConnectorsConfig::tiny(),
+    )
+    .unwrap();
     let ptx = open("pipeline_tiny.safetensors");
     let ctx = context(&be, &conn, &ptx, "prompt.stacked", "prompt.mask");
     let neg = context(&be, &conn, &fx, "neg.stacked", "neg.mask");
@@ -244,25 +320,59 @@ fn ic_lora_original_format() {
     let dit_base = open("dit_tiny.safetensors");
     let dit_src = Merged::new(&dit_base, &dit_ad);
     let pipe = pipeline(&be, &dit_src);
-    assert!(dit_src.unused().is_empty(), "DiT LoRA modules not consumed: {:?}", dit_src.unused());
+    assert!(
+        dit_src.unused().is_empty(),
+        "DiT LoRA modules not consumed: {:?}",
+        dit_src.unused()
+    );
     let conn_base = open("text_connectors_tiny.safetensors");
     let conn_src = Merged::new(&conn_base, &conn_ad);
     let conn = Connectors::load(&be, &conn_src, ConnectorsConfig::tiny()).unwrap();
-    assert!(conn_src.unused().is_empty(), "connector LoRA modules not consumed: {:?}", conn_src.unused());
+    assert!(
+        conn_src.unused().is_empty(),
+        "connector LoRA modules not consumed: {:?}",
+        conn_src.unused()
+    );
     let ptx = open("pipeline_tiny.safetensors");
     let ctx = context(&be, &conn, &ptx, "prompt.stacked", "prompt.mask");
-    check_ic(&be, &pipe, &ctx, &fx, "l", &i1_request(&fx, "l", false), false);
+    check_ic(
+        &be,
+        &pipe,
+        &ctx,
+        &fx,
+        "l",
+        &i1_request(&fx, "l", false),
+        false,
+    );
 
     // Without the LoRA the same request lands far from the reference: the
     // merge is what the match measures.
     let plain = pipeline(&be, &open("dit_tiny.safetensors"));
-    let conn = Connectors::load(&be, &open("text_connectors_tiny.safetensors"), ConnectorsConfig::tiny()).unwrap();
+    let conn = Connectors::load(
+        &be,
+        &open("text_connectors_tiny.safetensors"),
+        ConnectorsConfig::tiny(),
+    )
+    .unwrap();
     let ctx = context(&be, &conn, &ptx, "prompt.stacked", "prompt.mask");
     let d = plain
-        .denoise_ic(&be, &ctx, &i1_request(&fx, "l", false), &mut Timings::default(), &mut |_, _| {})
+        .denoise_ic(
+            &be,
+            &ctx,
+            &i1_request(&fx, "l", false),
+            &mut Timings::default(),
+            &mut |_, _| {},
+        )
         .unwrap();
-    let e = rel("final latents without the LoRA", &d.latents, &get(&fx, "l.latents").0);
-    assert!(e > 10.0 * TOL, "the LoRA changes nothing measurable ({e:.2e})");
+    let e = rel(
+        "final latents without the LoRA",
+        &d.latents,
+        &get(&fx, "l.latents").0,
+    );
+    assert!(
+        e > 10.0 * TOL,
+        "the LoRA changes nothing measurable ({e:.2e})"
+    );
 }
 
 fn hdr_case(name: &str, ref_strength: f32, guidance: Option<GuidanceScales>) {
@@ -282,16 +392,33 @@ fn hdr_case(name: &str, ref_strength: f32, guidance: Option<GuidanceScales>) {
         }],
         downscale: 1,
         use_cross_timestep: false,
-        noise: Some((get(&fx, &format!("{name}.noise_video")).0, get(&fx, &format!("{name}.noise_audio")).0)),
+        noise: Some((
+            get(&fx, &format!("{name}.noise_video")).0,
+            get(&fx, &format!("{name}.noise_audio")).0,
+        )),
         guidance,
     };
     eprintln!("case {name}:");
-    let d = pipe.denoise_hdr(&be, &scene, &req, &mut Timings::default(), &mut |_, _| {}).unwrap();
-    let mut worst = rel("final latents", &d.latents, &get(&fx, &format!("{name}.latents")).0);
-    assert_eq!(d.audio, get(&fx, &format!("{name}.audio_latents")).0, "audio latents stay at the noise draw");
+    let d = pipe
+        .denoise_hdr(&be, &scene, &req, &mut Timings::default(), &mut |_, _| {})
+        .unwrap();
+    let mut worst = rel(
+        "final latents",
+        &d.latents,
+        &get(&fx, &format!("{name}.latents")).0,
+    );
+    assert_eq!(
+        d.audio,
+        get(&fx, &format!("{name}.audio_latents")).0,
+        "audio latents stay at the noise draw"
+    );
     if fx.contains(&format!("{name}.hdr")) {
         let (hdr, _) = pipe.decode_hdr(&be, &d).unwrap();
-        worst = worst.max(rel("linear HDR frames", &hdr, &get(&fx, &format!("{name}.hdr")).0));
+        worst = worst.max(rel(
+            "linear HDR frames",
+            &hdr,
+            &get(&fx, &format!("{name}.hdr")).0,
+        ));
     }
     assert!(worst <= TOL, "case {name}: {worst:.3e} > {TOL:e}");
 }
@@ -334,10 +461,17 @@ fn ingredients_header_maps_onto_the_ltx25_dit() {
     let p = path("ic_lora_ingredients_header.json");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
     assert_eq!(v["metadata"]["reference_downscale_factor"], "1");
-    let manifest: HashMap<String, Vec<usize>> = ltx_model::dit::manifest(&LtxDitConfig::ltx25()).into_iter().collect();
+    let manifest: HashMap<String, Vec<usize>> = ltx_model::dit::manifest(&LtxDitConfig::ltx25())
+        .into_iter()
+        .collect();
     let tensors = v["tensors"].as_object().unwrap();
     let shape = |k: &str| -> Vec<usize> {
-        tensors[k]["shape"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect()
+        tensors[k]["shape"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d.as_u64().unwrap() as usize)
+            .collect()
     };
     let mut modules = 0;
     for k in tensors.keys() {
@@ -345,13 +479,18 @@ fn ingredients_header_maps_onto_the_ltx25_dit() {
             assert!(k.ends_with(".lora_B.weight"), "{k}: not a LoRA pair key");
             continue;
         };
-        let (component, module) = ltx_core::lora::ltx_original_to_diffusers(m).unwrap_or_else(|| panic!("{k}"));
+        let (component, module) =
+            ltx_core::lora::ltx_original_to_diffusers(m).unwrap_or_else(|| panic!("{k}"));
         assert_eq!(component, "transformer", "{k}");
         let w = manifest
             .get(&format!("{module}.weight"))
             .unwrap_or_else(|| panic!("{k} → {module}: not a weight of the LTX-2.5 DiT"));
         let (a, b) = (shape(k), shape(&format!("{m}.lora_B.weight")));
-        assert_eq!((b[0], a[1]), (w[0], w[1]), "{module}: LoRA shapes vs weight");
+        assert_eq!(
+            (b[0], a[1]),
+            (w[0], w[1]),
+            "{module}: LoRA shapes vs weight"
+        );
         assert_eq!(a[0], b[1], "{module}: ranks");
         modules += 1;
     }

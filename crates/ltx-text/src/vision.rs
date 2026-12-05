@@ -95,10 +95,18 @@ impl VisionConfig {
     /// text width from `text_config`).
     pub fn from_json(v: &serde_json::Value) -> Result<Self> {
         let bad = |m: String| Error::Config(format!("Gemma 4 vision tower: {m}"));
-        let vc = v.get("vision_config").filter(|x| !x.is_null()).ok_or_else(|| bad("no `vision_config`".into()))?;
-        let tc = v.get("text_config").ok_or_else(|| bad("no `text_config`".into()))?;
+        let vc = v
+            .get("vision_config")
+            .filter(|x| !x.is_null())
+            .ok_or_else(|| bad("no `vision_config`".into()))?;
+        let tc = v
+            .get("text_config")
+            .ok_or_else(|| bad("no `text_config`".into()))?;
         let u = |o: &serde_json::Value, k: &str| {
-            o.get(k).and_then(|x| x.as_u64()).map(|x| x as usize).ok_or_else(|| bad(format!("`{k}` missing")))
+            o.get(k)
+                .and_then(|x| x.as_u64())
+                .map(|x| x as usize)
+                .ok_or_else(|| bad(format!("`{k}` missing")))
         };
         let b = |k: &str| vc.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
         if b("standardize") {
@@ -129,7 +137,10 @@ impl VisionConfig {
             pooling: u(vc, "pooling_kernel_size")?,
             position_size: u(vc, "position_embedding_size")?,
             theta,
-            eps: vc.get("rms_norm_eps").and_then(|x| x.as_f64()).unwrap_or(1e-6) as f32,
+            eps: vc
+                .get("rms_norm_eps")
+                .and_then(|x| x.as_f64())
+                .unwrap_or(1e-6) as f32,
             clipped: b("use_clipped_linears"),
             text_hidden: u(tc, "hidden_size")?,
         })
@@ -153,8 +164,14 @@ impl VisionConfig {
 pub fn manifest(cfg: &VisionConfig) -> Manifest {
     let h = cfg.hidden;
     let mut m: Manifest = vec![
-        (format!("{VT}.patch_embedder.input_proj.weight"), vec![h, 3 * cfg.patch * cfg.patch]),
-        (format!("{VT}.patch_embedder.position_embedding_table"), vec![2, cfg.position_size, h]),
+        (
+            format!("{VT}.patch_embedder.input_proj.weight"),
+            vec![h, 3 * cfg.patch * cfg.patch],
+        ),
+        (
+            format!("{VT}.patch_embedder.position_embedding_table"),
+            vec![2, cfg.position_size, h],
+        ),
         (format!("{EMBED}.weight"), vec![cfg.text_hidden, h]),
     ];
     for l in 0..cfg.layers {
@@ -189,13 +206,30 @@ struct Clipped<B: Backend> {
 }
 
 impl<B: Backend> Clipped<B> {
-    fn load(be: &B, src: &dyn WeightSource, shapes: &Shapes, key: &str, clipped: bool) -> Result<Self> {
-        let lin = linear::load(be, src, shapes, &[&format!("{key}.linear")], false, WeightQuant::Native, &[])?;
+    fn load(
+        be: &B,
+        src: &dyn WeightSource,
+        shapes: &Shapes,
+        key: &str,
+        clipped: bool,
+    ) -> Result<Self> {
+        let lin = linear::load(
+            be,
+            src,
+            shapes,
+            &[&format!("{key}.linear")],
+            false,
+            WeightQuant::Native,
+            &[],
+        )?;
         let bound = |lo: &str, hi: &str| -> Result<Option<(f32, f32)>> {
             if !clipped {
                 return Ok(None);
             }
-            let (l, h) = (src.get(&format!("{key}.{lo}"), &[])?[0], src.get(&format!("{key}.{hi}"), &[])?[0]);
+            let (l, h) = (
+                src.get(&format!("{key}.{lo}"), &[])?[0],
+                src.get(&format!("{key}.{hi}"), &[])?[0],
+            );
             if l.is_nan() || h.is_nan() || l > h {
                 return Err(Error::Weights(format!("`{key}`: clip range [{l}, {h}]")));
             }
@@ -278,8 +312,11 @@ impl<B: Backend> VisionTower<B> {
                 let p = format!("{VT}.encoder.layers.{l}");
                 let v = |n: &str, d: usize| linear::vector(be, src, &format!("{p}.{n}.weight"), d);
                 let c = |n: &str| Clipped::load(be, src, &shapes, &format!("{p}.{n}"), cfg.clipped);
-                let qn: Vec<f32> =
-                    src.get(&format!("{p}.self_attn.q_norm.weight"), &[cfg.head_dim])?.iter().map(|w| w * sq).collect();
+                let qn: Vec<f32> = src
+                    .get(&format!("{p}.self_attn.q_norm.weight"), &[cfg.head_dim])?
+                    .iter()
+                    .map(|w| w * sq)
+                    .collect();
                 Ok(Layer {
                     in_ln: v("input_layernorm", h)?,
                     post_attn_ln: v("post_attention_layernorm", h)?,
@@ -299,7 +336,10 @@ impl<B: Backend> VisionTower<B> {
             .collect::<Result<_>>()?;
         Ok(Self {
             input_proj: lin(&format!("{VT}.patch_embedder.input_proj"))?,
-            positions: src.get(&format!("{VT}.patch_embedder.position_embedding_table"), &[2, cfg.position_size, h])?,
+            positions: src.get(
+                &format!("{VT}.patch_embedder.position_embedding_table"),
+                &[2, cfg.position_size, h],
+            )?,
             layers,
             embed: lin(EMBED)?,
             cfg,
@@ -339,13 +379,19 @@ impl<B: Backend> VisionTower<B> {
         let k = cfg.pooling;
         let (gw, gh) = p.grid;
         if n == 0 || p.pixels.len() != n * 3 * cfg.patch * cfg.patch || p.patch != cfg.patch {
-            return Err(Error::Msg("vision tower: patches do not match the config".into()));
+            return Err(Error::Msg(
+                "vision tower: patches do not match the config".into(),
+            ));
         }
         if gw % k != 0 || gh % k != 0 || n != gw * gh {
-            return Err(Error::Msg(format!("vision tower: a {gw}x{gh} patch grid does not pool by {k}")));
+            return Err(Error::Msg(format!(
+                "vision tower: a {gw}x{gh} patch grid does not pool by {k}"
+            )));
         }
         if !hd.is_multiple_of(4) {
-            return Err(Error::Msg("vision tower: head_dim must be a multiple of 4".into()));
+            return Err(Error::Msg(
+                "vision tower: head_dim must be a multiple of 4".into(),
+            ));
         }
         let eps = cfg.eps;
         // Patch embedding.
@@ -356,7 +402,9 @@ impl<B: Backend> VisionTower<B> {
         let mut pe = vec![0f32; n * h];
         for (r, &(px, py)) in p.positions.iter().enumerate() {
             if px >= cfg.position_size || py >= cfg.position_size {
-                return Err(Error::Msg(format!("vision tower: patch ({px}, {py}) beyond the position table")));
+                return Err(Error::Msg(format!(
+                    "vision tower: patch ({px}, {py}) beyond the position table"
+                )));
             }
             let xe = &self.positions[px * h..][..h];
             let ye = &self.positions[(cfg.position_size + py) * h..][..h];
@@ -387,7 +435,17 @@ impl<B: Backend> VisionTower<B> {
         let qk = |c: &Clipped<B>, w: &B::Buf, out: &B::Buf| {
             be.copy(&normed, 0, &xin, 0, n * h);
             c.apply(be, &xin, n, &raw);
-            be.head_split(&raw, n * heads, hd, 0, 1, hd, Some(HeadNorm { w: Some(w), eps }), None, &t1);
+            be.head_split(
+                &raw,
+                n * heads,
+                hd,
+                0,
+                1,
+                hd,
+                Some(HeadNorm { w: Some(w), eps }),
+                None,
+                &t1,
+            );
             be.head_split(
                 &t1,
                 n * heads * 2,
@@ -396,22 +454,62 @@ impl<B: Backend> VisionTower<B> {
                 1,
                 hd / 2,
                 None,
-                Some(Rope { cos: &cos, sin: &sin, rot: hd / 2 }),
+                Some(Rope {
+                    cos: &cos,
+                    sin: &sin,
+                    rot: hd / 2,
+                }),
                 &t2,
             );
             be.head_split(&t2, n, qw, 0, heads, hd, None, None, out);
         };
         for lay in &self.layers {
-            be.rms_norm(&hcur, n, h, Some(&lay.in_ln), Modulation::None, eps, &normed);
+            be.rms_norm(
+                &hcur,
+                n,
+                h,
+                Some(&lay.in_ln),
+                Modulation::None,
+                eps,
+                &normed,
+            );
             qk(&lay.q, &lay.q_norm, &qh);
             qk(&lay.k, &lay.k_norm, &kh);
             be.copy(&normed, 0, &xin, 0, n * h);
             lay.v.apply(be, &xin, n, &raw);
-            be.head_split(&raw, n, qw, 0, heads, hd, Some(HeadNorm { w: None, eps }), None, &vh);
+            be.head_split(
+                &raw,
+                n,
+                qw,
+                0,
+                heads,
+                hd,
+                Some(HeadNorm { w: None, eps }),
+                None,
+                &vh,
+            );
             be.attention(&qh, &kh, &vh, heads, heads, n, n, hd, false, &o);
             lay.o.apply(be, &o, n, &a);
-            be.rms_norm(&a, n, h, Some(&lay.post_attn_ln), Modulation::None, eps, &a2);
-            be.residual_rms_norm(&hcur, &a2, n, h, Gate::None, Some(&lay.pre_ff_ln), Modulation::None, eps, &normed);
+            be.rms_norm(
+                &a,
+                n,
+                h,
+                Some(&lay.post_attn_ln),
+                Modulation::None,
+                eps,
+                &a2,
+            );
+            be.residual_rms_norm(
+                &hcur,
+                &a2,
+                n,
+                h,
+                Gate::None,
+                Some(&lay.pre_ff_ln),
+                Modulation::None,
+                eps,
+                &normed,
+            );
             be.copy(&normed, 0, &xin, 0, n * h);
             lay.gate.apply(be, &xin, n, &g);
             be.add_act(&g, &zeros, n * i, Act::GeluTanh);

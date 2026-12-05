@@ -21,7 +21,10 @@ fn dir() -> PathBuf {
 fn fixture(name: &str) -> Option<SafetensorsDir> {
     let p = dir().join(name);
     if !p.is_file() {
-        eprintln!("skipped: {} is absent (run scripts/reference/fixtures_diffusion_decoder.py)", p.display());
+        eprintln!(
+            "skipped: {} is absent (run scripts/reference/fixtures_diffusion_decoder.py)",
+            p.display()
+        );
         return None;
     }
     Some(SafetensorsDir::open(&p).expect("fixture opens"))
@@ -37,17 +40,36 @@ const TOL: f32 = 2e-3;
 
 fn latent(be: &Cpu, src: &SafetensorsDir) -> Vol<Cpu> {
     let s = src.shape("input.latent").unwrap();
-    Vol { buf: be.upload(&src.get("input.latent", &s).unwrap()), c: s[0], t: s[1], h: s[2], w: s[3] }
+    Vol {
+        buf: be.upload(&src.get("input.latent", &s).unwrap()),
+        c: s[0],
+        t: s[1],
+        h: s[2],
+        w: s[3],
+    }
 }
 
 #[test]
 fn diffusion_decoder_matches_diffusers() {
-    let Some(src) = fixture("diffusion_decoder_tiny.safetensors") else { return };
+    let Some(src) = fixture("diffusion_decoder_tiny.safetensors") else {
+        return;
+    };
     let cfg = DiffusionDecoderConfig::tiny();
     let m = cfg.manifest();
-    assert!(missing(&src, &m).is_empty(), "missing: {:?}", missing(&src, &m));
-    let weights = src.names().filter(|n| !n.starts_with("input.") && !n.starts_with("expected.")).count();
-    assert_eq!(weights, m.len(), "the fixture has keys the manifest does not list");
+    assert!(
+        missing(&src, &m).is_empty(),
+        "missing: {:?}",
+        missing(&src, &m)
+    );
+    let weights = src
+        .names()
+        .filter(|n| !n.starts_with("input.") && !n.starts_with("expected."))
+        .count();
+    assert_eq!(
+        weights,
+        m.len(),
+        "the fixture has keys the manifest does not list"
+    );
     let be = Cpu;
     let dec = DiffusionDecoder::load(&be, cfg.clone(), &src).unwrap();
     let z = latent(&be, &src);
@@ -55,7 +77,10 @@ fn diffusion_decoder_matches_diffusers() {
     assert_eq!(grid, (9, 24, 24));
     let c5 = *cfg.stage_channels.last().unwrap();
     let rows = grid.0 * grid.1 * grid.2;
-    let e_ctx = rel(&be.download(&ctx)[..rows * c5], &src.get("expected.context", &[rows, c5]).unwrap());
+    let e_ctx = rel(
+        &be.download(&ctx)[..rows * c5],
+        &src.get("expected.context", &[rows, c5]).unwrap(),
+    );
     let (f, h, w) = cfg.pixel_dims(z.t, z.h, z.w);
     assert_eq!((f, h, w), (9, 48, 48));
     let noise = src.get("input.noise", &[3, f, h, w]).unwrap();
@@ -63,7 +88,10 @@ fn diffusion_decoder_matches_diffusers() {
     for (name, steps) in [("x0", 1), ("steps2", 2)] {
         let y = dec.decode(&be, &z, &noise, Some(steps)).unwrap();
         assert_eq!((y.c, y.t, y.h, y.w), (3, f, h, w));
-        let e = rel(&be.download(&y.buf)[..y.len()], &src.get(&format!("expected.{name}"), &[3, f, h, w]).unwrap());
+        let e = rel(
+            &be.download(&y.buf)[..y.len()],
+            &src.get(&format!("expected.{name}"), &[3, f, h, w]).unwrap(),
+        );
         errs.push((name, e));
     }
     eprintln!("diffusion decoder max rel: {errs:?}");
@@ -84,10 +112,16 @@ fn diffusion_decode_pipeline_matches_diffusers() {
     let dec = DiffusionDecoder::load(&be, DiffusionDecoderConfig::tiny(), &wsrc).unwrap();
     let z = latent(&be, &src);
     let (f, h, w) = dec.cfg.pixel_dims(z.t, z.h, z.w);
-    let opts = DecodeOptions { noise: Some(src.get("input.noise", &[3, f, h, w]).unwrap()), ..Default::default() };
+    let opts = DecodeOptions {
+        noise: Some(src.get("input.noise", &[3, f, h, w]).unwrap()),
+        ..Default::default()
+    };
     let px = decode(&be, &dec, None, &z, &opts).unwrap();
     // `postprocess_video`: [−1, 1] → [0, 1], clamped.
-    let got: Vec<f32> = be.download(&px.buf)[..px.len()].iter().map(|v| (v * 0.5 + 0.5).clamp(0.0, 1.0)).collect();
+    let got: Vec<f32> = be.download(&px.buf)[..px.len()]
+        .iter()
+        .map(|v| (v * 0.5 + 0.5).clamp(0.0, 1.0))
+        .collect();
     let e = rel(&got, &src.get("expected.video", &[3, f, h, w]).unwrap());
     eprintln!("diffusion decode pipeline max rel: {e:e}");
     assert!(e < TOL, "{e}");
@@ -115,7 +149,8 @@ fn manifest_matches_the_released_header() {
     };
     let cfg = DiffusionDecoderConfig::from_json(&serde_json::from_str(&cfg).unwrap()).unwrap();
     assert_eq!(cfg, DiffusionDecoderConfig::ltx25());
-    let shapes: std::collections::BTreeMap<String, Vec<usize>> = serde_json::from_str(&hdr).unwrap();
+    let shapes: std::collections::BTreeMap<String, Vec<usize>> =
+        serde_json::from_str(&hdr).unwrap();
     let m: std::collections::BTreeMap<String, Vec<usize>> = cfg.manifest().into_iter().collect();
     assert_eq!(m, shapes);
     assert_eq!(cfg.grids(16, 15, 26).last(), Some(&(121, 120, 208)));

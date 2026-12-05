@@ -20,13 +20,13 @@ use cudarc::driver::{
     CudaContext, CudaFunction, CudaModule, CudaSlice, CudaStream, DevicePtr, LaunchConfig,
     PushKernelArg,
 };
+use half::bf16;
 use ltx_core::backend::{
     Act, Backend, BoxRows, Conv1dShape, Conv3dShape, ConvEpilogue, ConvShape, ConvT1dShape,
     FlowStep, Gate, HeadNorm, Modulation, Pad, Rope, Snake,
 };
 use ltx_core::quant::{Mxfp8, Nvfp4, Q4, Q4Packed, Q8, mx_scale_len};
 use ltx_core::vsa::VsaSpec;
-use half::bf16;
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -4382,7 +4382,14 @@ impl Backend for Cuda {
         // TFLOP/s on an RTX PRO 6000. `LTX_CUDA_CONV=mma` keeps the kernel.
         let plane = ot * oh * ow;
         let kk = s.k_len();
-        if s.groups == 1 && s.cin >= 64 && kk % 8 == 0 && kk <= 65535 && plane >= 4096 && !self.scalar_conv && self.conv_gemm {
+        if s.groups == 1
+            && s.cin >= 64
+            && kk % 8 == 0
+            && kk <= 65535
+            && plane >= 4096
+            && !self.scalar_conv
+            && self.conv_gemm
+        {
             // Chunk the voxels so the column buffer stays under ~512 MB.
             // Chunks small enough for the column block to stay in L2 (128 MB
             // on an RTX PRO 6000) between im2col and the GEMM; a 512 MB chunk
@@ -4419,7 +4426,9 @@ impl Backend for Cuda {
                     ],
                 );
             };
-            self.conv_gemm_core("conv3d", s.cin, s.cout, kk, plane, mc_max, w, bias, epc, res, out, &im2col);
+            self.conv_gemm_core(
+                "conv3d", s.cin, s.cout, kk, plane, mc_max, w, bias, epc, res, out, &im2col,
+            );
             return;
         }
         let mma = self.ampere && !self.scalar_conv && s.groups == 1;
@@ -4484,7 +4493,13 @@ impl Backend for Cuda {
         let (epc, res) = Self::epilogue_code(&ep);
         let ol = s.out_len_1d();
         let kk = s.cin * s.k;
-        if s.groups == 1 && s.cin >= 64 && kk % 8 == 0 && kk <= 65535 && ol >= 1024 && self.conv_gemm {
+        if s.groups == 1
+            && s.cin >= 64
+            && kk % 8 == 0
+            && kk <= 65535
+            && ol >= 1024
+            && self.conv_gemm
+        {
             let mc_max = (self.conv_chunk_elems / kk).max(2048).min(ol);
             let xp = self.ptr(x);
             let im2col = |cp: u64, m0: usize, mc: usize| {
@@ -4505,7 +4520,9 @@ impl Backend for Cuda {
                     ],
                 );
             };
-            self.conv_gemm_core("conv1d", s.cin, s.cout, kk, ol, mc_max, w, bias, epc, res, out, &im2col);
+            self.conv_gemm_core(
+                "conv1d", s.cin, s.cout, kk, ol, mc_max, w, bias, epc, res, out, &im2col,
+            );
             return;
         }
         self.launch(
@@ -4827,7 +4844,10 @@ impl Backend for Cuda {
         out: &CuBuf,
     ) {
         assert!(rot.is_multiple_of(2) && rot <= hd);
-        assert!(cos.f32 && sin.f32, "RoPE tables must come from upload_table");
+        assert!(
+            cos.f32 && sin.f32,
+            "RoPE tables must come from upload_table"
+        );
         assert!(heads * rows * hd <= out.len);
         assert!(rows * heads * (rot / 2) <= cos.len && rows * heads * (rot / 2) <= sin.len);
         assert!(rows == 0 || (rows - 1) * stride + col_off + heads * hd <= src.len);
@@ -5016,7 +5036,12 @@ impl Backend for Cuda {
             &self.f.add_act,
             Self::elems(n),
             (256, 1, 1),
-            &[Arg::P(self.ptr(x)), Arg::P(self.ptr(r)), Arg::L(n as i64), Arg::I(act_code)],
+            &[
+                Arg::P(self.ptr(x)),
+                Arg::P(self.ptr(r)),
+                Arg::L(n as i64),
+                Arg::I(act_code),
+            ],
         );
     }
 
@@ -5043,7 +5068,10 @@ impl Backend for Cuda {
                 && n <= groups.len
                 && n <= weights.len
         );
-        assert!(groups.f32 && weights.f32, "attention_grouped: groups / weights must be upload_u32 / upload_table buffers");
+        assert!(
+            groups.f32 && weights.f32,
+            "attention_grouped: groups / weights must be upload_u32 / upload_table buffers"
+        );
         if n == 0 {
             return;
         }
@@ -5077,7 +5105,11 @@ impl Backend for Cuda {
             &self.f.tone_map,
             Self::elems(n),
             (256, 1, 1),
-            &[Arg::P(self.ptr(x)), Arg::L(n as i64), Arg::F(compression * 0.75)],
+            &[
+                Arg::P(self.ptr(x)),
+                Arg::L(n as i64),
+                Arg::F(compression * 0.75),
+            ],
         );
     }
 

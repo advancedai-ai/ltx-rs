@@ -17,8 +17,8 @@ use ltx_model::{
     connectors::TextContext,
     duration_head::DurationBounds,
     pipeline::{
-        DEFAULT_NEGATIVE_PROMPT, Extras, FrameCondition, Guidance, GuidanceScales, Request, Stage2, Timings,
-        two_stage_half,
+        DEFAULT_NEGATIVE_PROMPT, Extras, FrameCondition, Guidance, GuidanceScales, Request, Stage2,
+        Timings, two_stage_half,
     },
 };
 use std::path::{Path, PathBuf};
@@ -128,6 +128,10 @@ pub struct RunArgs {
     /// length and audio stay at `--fps`.
     #[arg(long, default_value_t = 1.0)]
     pub motion_speed: f32,
+    /// LoRAs merged into the DiT and the connectors at load (set by the
+    /// subcommands that take `--lora`; `dfr`'s is the detailer's own).
+    #[arg(skip)]
+    pub lora: Vec<(PathBuf, f32)>,
     /// Writes `<out>.y4m` and `<out>.wav`.
     #[arg(long, default_value = "out")]
     pub out: PathBuf,
@@ -174,7 +178,9 @@ impl RunArgs {
         if self.full() {
             Ok(Schedule::full(self.steps.unwrap_or(FULL_STEPS), tokens)?)
         } else if let Some(n) = self.steps {
-            bail!("--steps {n} is the full recipe's ladder (--recipe full); the distilled one takes --sigmas")
+            bail!(
+                "--steps {n} is the full recipe's ladder (--recipe full); the distilled one takes --sigmas"
+            )
         } else {
             parse_sigmas("distilled", tokens)
         }
@@ -184,7 +190,11 @@ impl RunArgs {
     /// block 28 falls back to the last block of a smaller DiT (the tiny
     /// synthetic one).
     pub(crate) fn scales(&self, layers: usize) -> GuidanceScales {
-        let mut g = if self.full() { GuidanceScales::full() } else { GuidanceScales::off() };
+        let mut g = if self.full() {
+            GuidanceScales::full()
+        } else {
+            GuidanceScales::off()
+        };
         let set = |v: &mut f32, o: Option<f32>| {
             if let Some(x) = o {
                 *v = x
@@ -211,21 +221,40 @@ impl RunArgs {
 
     /// Scales, the negative prompt's context (encoded when CFG is on) and a
     /// one-line summary.
-    pub(crate) fn guidance<B: Backend>(&self, be: &B, m: &Loaded<B>) -> Result<(GuidanceScales, Option<TextContext<B>>)> {
+    pub(crate) fn guidance<B: Backend>(
+        &self,
+        be: &B,
+        m: &Loaded<B>,
+    ) -> Result<(GuidanceScales, Option<TextContext<B>>)> {
         let g = self.scales(m.pipeline.dit.cfg.layers);
         if !g.active() {
             eprintln!("guidance off");
             return Ok((g, None));
         }
-        if let Some(b) = g.stg_blocks.iter().find(|&&b| b >= m.pipeline.dit.cfg.layers) {
+        if let Some(b) = g
+            .stg_blocks
+            .iter()
+            .find(|&&b| b >= m.pipeline.dit.cfg.layers)
+        {
             bail!("STG block {b} of a {}-block DiT", m.pipeline.dit.cfg.layers);
         }
         eprintln!(
             "guidance: CFG {}/{}, STG {}/{} at {:?}, modality {}/{}, rescale {}/{} (video/audio)",
-            g.cfg, g.audio_cfg, g.stg, g.audio_stg, g.stg_blocks, g.modality, g.audio_modality, g.rescale, g.audio_rescale
+            g.cfg,
+            g.audio_cfg,
+            g.stg,
+            g.audio_stg,
+            g.stg_blocks,
+            g.modality,
+            g.audio_modality,
+            g.rescale,
+            g.audio_rescale
         );
         let neg = if g.do_cfg() {
-            let p = self.negative_prompt.as_deref().unwrap_or(DEFAULT_NEGATIVE_PROMPT);
+            let p = self
+                .negative_prompt
+                .as_deref()
+                .unwrap_or(DEFAULT_NEGATIVE_PROMPT);
             Some(m.text.encode(be, p).context("negative prompt")?)
         } else {
             None
@@ -272,7 +301,12 @@ impl RunArgs {
     /// The duration head's frame count when `--frames` is absent and the
     /// checkpoint has one (diffusers' `auto_duration`), from the positive
     /// prompt's connector outputs.
-    fn predicted_frames<B: Backend>(&self, be: &B, m: &Loaded<B>, ctx: &TextContext<B>) -> Result<Option<usize>> {
+    fn predicted_frames<B: Backend>(
+        &self,
+        be: &B,
+        m: &Loaded<B>,
+        ctx: &TextContext<B>,
+    ) -> Result<Option<usize>> {
         let bounds = DurationBounds {
             min_seconds: self.min_seconds,
             max_seconds: self.max_seconds,
@@ -305,14 +339,22 @@ impl RunArgs {
     /// pipeline loads. `image`: a frame condition, whose first frame makes
     /// the first prompt's enhancement I2V (diffusers hands the enhancer the
     /// first condition image).
-    fn enhanced<B: Backend>(&self, be: &B, image: Option<&Path>, next: &[String]) -> Result<(RunArgs, Vec<String>)> {
+    fn enhanced<B: Backend>(
+        &self,
+        be: &B,
+        image: Option<&Path>,
+        next: &[String],
+    ) -> Result<(RunArgs, Vec<String>)> {
         if !self.enhance_prompt {
             return Ok((self.clone(), next.to_vec()));
         }
         let frame = match image {
             Some(p) => {
                 let (frames, _) = media::read_frames(p)?;
-                let f = frames.into_iter().next().context("the condition has no frames")?;
+                let f = frames
+                    .into_iter()
+                    .next()
+                    .context("the condition has no frames")?;
                 Some(ltx_text::image::Rgb8 {
                     width: f.width,
                     height: f.height,
@@ -321,7 +363,9 @@ impl RunArgs {
             }
             None => None,
         };
-        let all: Vec<String> = std::iter::once(self.prompt.clone()).chain(next.iter().cloned()).collect();
+        let all: Vec<String> = std::iter::once(self.prompt.clone())
+            .chain(next.iter().cloned())
+            .collect();
         let mut out = crate::enhance::enhance_prompts(
             be,
             self.model_dir.as_deref(),
@@ -341,11 +385,13 @@ impl RunArgs {
         self.load_with(be, encoder, false)
     }
 
-    /// The [`LoadArgs`] of this run (no LoRA).
+    /// The [`LoadArgs`] of this run.
     pub(crate) fn load_args(&self, encoder: bool, upsampler: bool) -> Result<LoadArgs> {
         let quant = match self.weights.as_str() {
             "native" => WeightQuant::Native,
-            other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,
+            other => other
+                .parse()
+                .map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,
         };
         Ok(LoadArgs {
             model_dir: self.model_dir.clone(),
@@ -356,15 +402,22 @@ impl RunArgs {
             encoder,
             upsampler,
             transformer_dir: self.transformer_dir.clone(),
-            lora: vec![],
+            lora: self.lora.clone(),
         })
     }
 
     pub(crate) fn attn8(&self) -> Result<ltx_model::dit::Attn8> {
-        self.attn8.parse().map_err(|e| anyhow::anyhow!("--attn8 {e}"))
+        self.attn8
+            .parse()
+            .map_err(|e| anyhow::anyhow!("--attn8 {e}"))
     }
 
-    pub(crate) fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
+    pub(crate) fn load_with<B: Backend>(
+        &self,
+        be: &B,
+        encoder: bool,
+        upsampler: bool,
+    ) -> Result<Loaded<B>> {
         let attn8 = self.attn8()?;
         let mut m = models::load(be, &self.load_args(encoder, upsampler)?)?;
         m.pipeline.dit.attn8 = attn8;
@@ -378,14 +431,37 @@ pub(crate) fn path_with(out: &Path, ext: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
-pub(crate) fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, rate: usize) -> Result<()> {
+pub(crate) fn write_outputs(
+    out: &Path,
+    frames: &Frames,
+    fps: f32,
+    audio: Option<&Audio>,
+    rate: usize,
+) -> Result<()> {
     let y = path_with(out, ".y4m");
-    media::write_y4m(&y, frames.t, frames.w, frames.h, &frames.data, fps.round() as u32)?;
-    eprintln!("wrote {} ({} frames {}x{})", y.display(), frames.t, frames.w, frames.h);
+    media::write_y4m(
+        &y,
+        frames.t,
+        frames.w,
+        frames.h,
+        &frames.data,
+        fps.round() as u32,
+    )?;
+    eprintln!(
+        "wrote {} ({} frames {}x{})",
+        y.display(),
+        frames.t,
+        frames.w,
+        frames.h
+    );
     if let Some(a) = audio {
         let w = path_with(out, ".wav");
         media::write_audio(&w, a, rate as u32)?;
-        eprintln!("wrote {} ({:.2} s at {rate} Hz)", w.display(), a.samples() as f64 / rate as f64);
+        eprintln!(
+            "wrote {} ({:.2} s at {rate} Hz)",
+            w.display(),
+            a.samples() as f64 / rate as f64
+        );
     }
     Ok(())
 }
@@ -423,7 +499,12 @@ pub(crate) fn report(t: &Timings) {
 /// The model card's two-stage recipe: stage 1 at half the canvas with
 /// `--sigmas`, the ×2 latent upsampler, stage 2 at the full canvas with
 /// `stage2_sigmas` (default the card's STAGE_2 tail).
-pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str, dec: &DecoderArgs) -> Result<()> {
+pub fn generate_two_stage<B: Backend>(
+    be: &B,
+    a: &RunArgs,
+    stage2_sigmas: &str,
+    dec: &DecoderArgs,
+) -> Result<()> {
     // Fail on a bad canvas before loading anything.
     two_stage_half(&a.geometry_for(true)?)?;
     let (a, _) = a.enhanced(be, None, &[])?;
@@ -431,7 +512,10 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str, 
     let m = a.load_with(be, false, true)?;
     let uopts = dec.upsample_options()?;
     let ddec = dec.diffusion_decode.then(|| dec.load(be, a)).transpose()?;
-    let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
+    let up = m
+        .upsampler
+        .as_ref()
+        .context("latent upsampler not loaded")?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
     eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
@@ -463,15 +547,25 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str, 
     let mut t = Timings::default();
     let on_step = &mut |i, n| eprint!("\rstep {i}/{n}");
     let out = match &ddec {
-        None => m.pipeline.generate_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?,
+        None => m
+            .pipeline
+            .generate_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?,
         Some(dd) => {
-            let d = m.pipeline.denoise_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?;
+            let d = m
+                .pipeline
+                .denoise_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?;
             diffusion_finish(be, &m, dd, &d, dec, a.seed, &mut t)?
         }
     };
     eprintln!();
     report(&t);
-    write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
+    write_outputs(
+        &a.out,
+        &out.frames,
+        g.fps,
+        out.audio.as_ref(),
+        out.sample_rate,
+    )
 }
 
 /// `generate`'s conditioning options beyond the frames.
@@ -515,7 +609,11 @@ pub fn generate<B: Backend>(
     let tokens = tokens(&g, &conditions)?;
     let schedule = a.schedule(tokens)?;
     let (scales, neg) = a.guidance(be, &m)?;
-    eprintln!("prompt encoded in {:.2}s; {} steps", t0.elapsed().as_secs_f64(), schedule.steps());
+    eprintln!(
+        "prompt encoded in {:.2}s; {} steps",
+        t0.elapsed().as_secs_f64(),
+        schedule.steps()
+    );
     let mut extras = a.extras();
     extras.noise_scale = opts.noise_scale;
     if let Some(p) = &opts.audio {
@@ -524,9 +622,17 @@ pub fn generate<B: Backend>(
         }
         let ns = opts.noise_scale.unwrap_or(schedule.sigmas[0]);
         if ns >= 1.0 {
-            eprintln!("warning: noise scale {ns}: the audio condition is replaced by noise entirely (diffusers' semantics); pass --noise-scale < 1 or a ladder starting below 1");
+            eprintln!(
+                "warning: noise scale {ns}: the audio condition is replaced by noise entirely (diffusers' semantics); pass --noise-scale < 1 or a ladder starting below 1"
+            );
         }
-        extras.audio_latents = Some(crate::cond::audio_latents(be, p, &g, a.model_dir.as_deref(), a.synthetic)?);
+        extras.audio_latents = Some(crate::cond::audio_latents(
+            be,
+            p,
+            &g,
+            a.model_dir.as_deref(),
+            a.synthetic,
+        )?);
     }
     let req = Request {
         geometry: g,
@@ -552,7 +658,13 @@ pub fn generate<B: Backend>(
     };
     eprintln!();
     report(&t);
-    write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
+    write_outputs(
+        &a.out,
+        &out.frames,
+        g.fps,
+        out.audio.as_ref(),
+        out.sample_rate,
+    )
 }
 
 /// The video through the diffusion decoder, the audio as usual.
@@ -575,7 +687,11 @@ fn diffusion_finish<B: Backend>(
         None => (None, 0),
     };
     t.audio_s = t1.elapsed().as_secs_f64();
-    Ok(ltx_model::pipeline::Output { frames, audio, sample_rate })
+    Ok(ltx_model::pipeline::Output {
+        frames,
+        audio,
+        sample_rate,
+    })
 }
 
 /// A clip model over the loaded pipeline; prompts are encoded once each.
@@ -593,7 +709,12 @@ struct PipelineClips<'a, B: Backend> {
 }
 
 impl<B: Backend> ClipModel for PipelineClips<'_, B> {
-    fn generate(&mut self, prompt: &str, cond: Option<&Frames>, clip: usize) -> ltx_core::Result<Clip> {
+    fn generate(
+        &mut self,
+        prompt: &str,
+        cond: Option<&Frames>,
+        clip: usize,
+    ) -> ltx_core::Result<Clip> {
         if !self.cache.iter().any(|(p, _)| p == prompt) {
             let ctx = self
                 .m
@@ -602,7 +723,12 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
                 .map_err(|e| ltx_core::Error::Msg(format!("{e:#}")))?;
             self.cache.push((prompt.to_string(), ctx));
         }
-        let ctx = &self.cache.iter().find(|(p, _)| p == prompt).expect("cached").1;
+        let ctx = &self
+            .cache
+            .iter()
+            .find(|(p, _)| p == prompt)
+            .expect("cached")
+            .1;
         let req = Request {
             geometry: self.g,
             schedule: self.schedule.clone(),
@@ -626,7 +752,10 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
         };
         debug_assert!(cond.is_none_or(|f| f.t == self.overlap));
         let mut t = Timings::default();
-        let out = self.m.pipeline.generate(self.be, ctx, &req, &mut t, &mut |_, _| {})?;
+        let out = self
+            .m
+            .pipeline
+            .generate(self.be, ctx, &req, &mut t, &mut |_, _| {})?;
         eprint!("clip {clip}: ");
         report(&t);
         self.sample_rate = out.sample_rate;
@@ -647,10 +776,19 @@ impl Clock for NoWait {
     fn sleep(&mut self, _: f64) {}
 }
 
-pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next: &[String]) -> Result<()> {
+pub fn chain<B: Backend>(
+    be: &B,
+    a: &RunArgs,
+    clips: usize,
+    overlap: usize,
+    next: &[String],
+) -> Result<()> {
     let g = a.geometry()?;
     if overlap >= g.frames {
-        bail!("--overlap {overlap} must be shorter than the clip ({} frames)", g.frames);
+        bail!(
+            "--overlap {overlap} must be shorter than the clip ({} frames)",
+            g.frames
+        );
     }
     if !a.no_audio && g.frames < 2 * overlap {
         bail!(
@@ -679,14 +817,20 @@ pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next
         negative,
     };
     let fps = g.fps.round() as usize;
-    let sr = if a.synthetic { 48_000 } else { ltx_core::plan::AUDIO_SAMPLE_RATE };
+    let sr = if a.synthetic {
+        48_000
+    } else {
+        ltx_core::plan::AUDIO_SAMPLE_RATE
+    };
     let mut stitcher = (!a.no_audio)
         .then(|| ClipAudioStitcher::new(sr, fps, overlap))
         .transpose()
         .context("audio stitcher")?;
     let mut chunks = Vec::new();
     let mut stats = ChainStats::default();
-    let prompts: Vec<String> = std::iter::once(a.prompt.clone()).chain(next.iter().cloned()).collect();
+    let prompts: Vec<String> = std::iter::once(a.prompt.clone())
+        .chain(next.iter().cloned())
+        .collect();
     let mut k = 0usize;
     let done = std::cell::Cell::new(0usize);
     let cfg = ChainConfig {
@@ -740,5 +884,11 @@ pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next
         stats.frames_emitted as f64 / g.fps as f64,
         stats.steady_rtf(new, g.fps as f64, false)
     );
-    write_outputs(&a.out, &frames, g.fps, audio.as_ref(), model.sample_rate.max(1))
+    write_outputs(
+        &a.out,
+        &frames,
+        g.fps,
+        audio.as_ref(),
+        model.sample_rate.max(1),
+    )
 }

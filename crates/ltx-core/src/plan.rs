@@ -154,7 +154,11 @@ impl ConditionPlan {
             if idx >= lf {
                 continue;
             }
-            let start = if idx == 0 { 0 } else { (idx - 1) * VAE_TEMPORAL + 1 };
+            let start = if idx == 0 {
+                0
+            } else {
+                (idx - 1) * VAE_TEMPORAL + 1
+            };
             let n = c.frames.min(g.frames - start);
             let pixel_frames = (n - 1) / VAE_TEMPORAL * VAE_TEMPORAL + 1;
             let latent_frames = (pixel_frames - 1) / VAE_TEMPORAL + 1;

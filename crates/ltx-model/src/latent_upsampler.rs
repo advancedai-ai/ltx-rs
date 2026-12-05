@@ -84,7 +84,11 @@ impl UpsampleMode {
             UpsampleMode::Spatial => (f, 2 * h, 2 * w),
             UpsampleMode::Rational { num, den } => {
                 let o = |n: usize| (n * num + 2 * (BLUR_K / 2) - BLUR_K) / den + 1;
-                if den == 1 { (f, h * num, w * num) } else { (f, o(h), o(w)) }
+                if den == 1 {
+                    (f, h * num, w * num)
+                } else {
+                    (f, o(h), o(w))
+                }
             }
             UpsampleMode::Temporal => (2 * f - 1, h, w),
             UpsampleMode::SpatioTemporal => (2 * f - 1, 2 * h, 2 * w),
@@ -179,25 +183,31 @@ impl LatentUpsamplerConfig {
         let b = |k: &str, d: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(d);
         let dims = u("dims", 3);
         if dims != 2 && dims != 3 {
-            return Err(Error::Config(format!("latent upsampler: dims {dims} (2 or 3)")));
+            return Err(Error::Config(format!(
+                "latent upsampler: dims {dims} (2 or 3)"
+            )));
         }
         let (spatial, temporal) = (b("spatial_upsample", true), b("temporal_upsample", false));
         let mode = match (spatial, temporal) {
             (true, true) => UpsampleMode::SpatioTemporal,
             (true, false) if b("use_rational_resampler", true) => UpsampleMode::rational(
-                v.get("rational_spatial_scale").and_then(|x| x.as_f64()).unwrap_or(2.0),
+                v.get("rational_spatial_scale")
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or(2.0),
             )?,
             (true, false) => UpsampleMode::Spatial,
             (false, true) => UpsampleMode::Temporal,
             (false, false) => {
                 return Err(Error::Config(
-                    "latent upsampler: either spatial_upsample or temporal_upsample must be true".into(),
+                    "latent upsampler: either spatial_upsample or temporal_upsample must be true"
+                        .into(),
                 ));
             }
         };
         if dims == 2 && mode.conv3d() {
             return Err(Error::Config(
-                "latent upsampler: dims 2 takes spatial upsampling only (the temporal conv is 3-D)".into(),
+                "latent upsampler: dims 2 takes spatial upsampling only (the temporal conv is 3-D)"
+                    .into(),
             ));
         }
         let cfg = Self {
@@ -218,7 +228,11 @@ impl LatentUpsamplerConfig {
 
     /// The kernel shape of the model's own convs (`[k, k, k]` or `[k, k]`).
     fn kshape(&self) -> Vec<usize> {
-        if self.dims == 3 { vec![3, 3, 3] } else { vec![3, 3] }
+        if self.dims == 3 {
+            vec![3, 3, 3]
+        } else {
+            vec![3, 3]
+        }
     }
 
     /// Every key and shape the model reads.
@@ -255,7 +269,10 @@ impl LatentUpsamplerConfig {
         out.push((format!("{key}.weight"), us));
         out.push((format!("{key}.bias"), vec![st * sh * sw * m]));
         if let UpsampleMode::Rational { .. } = self.mode {
-            out.push(("upsampler.blur_down.kernel".into(), vec![1, 1, BLUR_K, BLUR_K]));
+            out.push((
+                "upsampler.blur_down.kernel".into(),
+                vec![1, 1, BLUR_K, BLUR_K],
+            ));
         }
         conv(&mut out, "final_conv", c, m);
         out
@@ -296,8 +313,19 @@ pub struct LatentUpsampler<B: Backend> {
 }
 
 /// A conv of the model's own `dims` (`kt` 3 for 3-D, 1 for 2-D).
-fn load_conv<B: Backend>(be: &B, src: &dyn WeightSource, key: &str, cout: usize, cin: usize, kt: usize) -> Result<Conv<B>> {
-    let shape: Vec<usize> = if kt == 3 { vec![cout, cin, 3, 3, 3] } else { vec![cout, cin, 3, 3] };
+fn load_conv<B: Backend>(
+    be: &B,
+    src: &dyn WeightSource,
+    key: &str,
+    cout: usize,
+    cin: usize,
+    kt: usize,
+) -> Result<Conv<B>> {
+    let shape: Vec<usize> = if kt == 3 {
+        vec![cout, cin, 3, 3, 3]
+    } else {
+        vec![cout, cin, 3, 3]
+    };
     let w = src.get(&format!("{key}.weight"), &shape)?;
     Ok(Conv {
         w: be.weight(&w, cout, cin * kt * 9),
@@ -319,13 +347,20 @@ impl<B: Backend> LatentUpsampler<B> {
     pub fn load(be: &B, cfg: LatentUpsamplerConfig, src: &dyn WeightSource) -> Result<Self> {
         let (c, m) = (cfg.in_channels, cfg.mid_channels);
         if !m.is_multiple_of(GN_GROUPS) {
-            return Err(Error::Config(format!("latent upsampler: mid_channels {m} % {GN_GROUPS} != 0")));
+            return Err(Error::Config(format!(
+                "latent upsampler: mid_channels {m} % {GN_GROUPS} != 0"
+            )));
         }
         if cfg.dims != 2 && cfg.dims != 3 {
-            return Err(Error::Config(format!("latent upsampler: dims {}", cfg.dims)));
+            return Err(Error::Config(format!(
+                "latent upsampler: dims {}",
+                cfg.dims
+            )));
         }
         if cfg.dims == 2 && cfg.mode.conv3d() {
-            return Err(Error::Config("latent upsampler: dims 2 takes spatial upsampling only".into()));
+            return Err(Error::Config(
+                "latent upsampler: dims 2 takes spatial upsampling only".into(),
+            ));
         }
         let kt = if cfg.dims == 3 { 3 } else { 1 };
         let blocks = |stage: &str| -> Result<Vec<ResBlock<B>>> {
@@ -397,7 +432,19 @@ impl<B: Backend> LatentUpsampler<B> {
     fn norm(&self, be: &B, x: &Vol<B>, n: &Norm<B>, act: Act) -> Vol<B> {
         let out = be.alloc(x.len());
         let per_frame = self.cfg.dims == 2;
-        be.group_norm(&x.buf, x.c, x.t, x.h * x.w, GN_GROUPS, per_frame, &n.w, &n.b, GN_EPS, act, &out);
+        be.group_norm(
+            &x.buf,
+            x.c,
+            x.t,
+            x.h * x.w,
+            GN_GROUPS,
+            per_frame,
+            &n.w,
+            &n.b,
+            GN_EPS,
+            act,
+            &out,
+        );
         Vol {
             buf: out,
             c: x.c,
@@ -416,8 +463,15 @@ impl<B: Backend> LatentUpsampler<B> {
 
     /// The first stage (initial conv, norm, `res_blocks`): `[mid, F, H, W]`.
     pub fn pre(&self, be: &B, x: &Vol<B>) -> Vol<B> {
-        let h = self.norm(be, &self.conv(be, x, &self.initial_conv), &self.initial_norm, Act::Silu);
-        self.res_blocks.iter().fold(h, |h, r| self.res_block(be, h, r))
+        let h = self.norm(
+            be,
+            &self.conv(be, x, &self.initial_conv),
+            &self.initial_norm,
+            Act::Silu,
+        );
+        self.res_blocks
+            .iter()
+            .fold(h, |h, r| self.res_block(be, h, r))
     }
 
     /// The upsampler block: `[mid, F, H, W]` → `[mid, F', H', W']`.
@@ -480,7 +534,10 @@ impl<B: Backend> LatentUpsampler<B> {
         let h = self.pre(be, x);
         let h2 = self.upsample(be, &h);
         drop(h);
-        let h = self.post_blocks.iter().fold(h2, |h, r| self.res_block(be, h, r));
+        let h = self
+            .post_blocks
+            .iter()
+            .fold(h2, |h, r| self.res_block(be, h, r));
         Ok(self.conv(be, &h, &self.final_conv))
     }
 }

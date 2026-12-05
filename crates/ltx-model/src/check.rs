@@ -327,7 +327,14 @@ pub trait ErasedBackend {
         sin: &[f32],
         rot: usize,
     ) -> Vec<f32>;
-    fn head_gate(&self, x: &[f32], rows: usize, heads: usize, hd: usize, logits: &[f32]) -> Vec<f32>;
+    fn head_gate(
+        &self,
+        x: &[f32],
+        rows: usize,
+        heads: usize,
+        hd: usize,
+        logits: &[f32],
+    ) -> Vec<f32>;
 }
 
 /// A weight in one of the formats the backends accept.
@@ -970,7 +977,14 @@ impl<B: Backend> ErasedBackend for BackendRunner<'_, B> {
         be.head_split_rope_heads(&gs, rows, stride, col, heads, hd, &gc, &gn, rot, &o);
         be.download(&o)
     }
-    fn head_gate(&self, x: &[f32], rows: usize, heads: usize, hd: usize, logits: &[f32]) -> Vec<f32> {
+    fn head_gate(
+        &self,
+        x: &[f32],
+        rows: usize,
+        heads: usize,
+        hd: usize,
+        logits: &[f32],
+    ) -> Vec<f32> {
         let be = self.0;
         let (gx, gl) = (be.upload(x), be.upload(logits));
         be.head_gate(&gx, rows, heads, hd, &gl);
@@ -1551,7 +1565,9 @@ fn ops<B: Backend>(p: &mut Pair<'_, B>, rng: &mut Rng) {
         for gated in [true, false] {
             let gate = gated.then_some(&g16[..]);
             let (mut want, mut slack) = (vec![0f32; n], vec![0f32; n]);
-            ltx_cpu::vsa_reference_slack(&q16, &k16, &vshift, gate, &specd88, &mut want, &mut slack);
+            ltx_cpu::vsa_reference_slack(
+                &q16, &k16, &vshift, gate, &specd88, &mut want, &mut slack,
+            );
             let name = format!(
                 "vsa tile{tile} d{d} dense-plan qk8+pv8 {}",
                 if gated { "gate" } else { "no-gate" }
@@ -1894,12 +1910,18 @@ fn conv_gemm_ops<B: Backend>(p: &mut Pair<'_, B>) {
         ..Conv3dShape::causal(c, 32, 8, 64, 64, 3)
     };
     let (w3, b3) = (rng.uniform(32 * s3.k_len(), 0.05), rng.normal(32));
-    p.op("conv3d gemm-path strided", |r| r.conv3d(&x3, &s3, &w3, Some(&b3), Ep::None));
+    p.op("conv3d gemm-path strided", |r| {
+        r.conv3d(&x3, &s3, &w3, Some(&b3), Ep::None)
+    });
     // conv1d through the same path: the vocoder's dilated resblock convs
     // and a strided one.
     let (c, len) = (96, 1500);
     let x1 = rng.normal(c * len);
-    for (cout, k, stride, dil, pad) in [(96, 7, 1, 3, (9, 9)), (64, 11, 2, 1, (5, 5)), (80, 3, 1, 5, (5, 5))] {
+    for (cout, k, stride, dil, pad) in [
+        (96, 7, 1, 3, (9, 9)),
+        (64, 11, 2, 1, (5, 5)),
+        (80, 3, 1, 5, (5, 5)),
+    ] {
         let s = Conv1dShape {
             cin: c,
             cout,
@@ -1924,19 +1946,39 @@ fn dit_ops<B: Backend>(p: &mut Pair<'_, B>) {
     let mut rng = Rng::new(0x17_d17);
     // Per-head split RoPE: 3 heads of 32 out of a wider row at an offset,
     // full rotation (LTX) and a partial one; 2 heads of 64 (the a2v shape).
-    for &(rows, heads, hd, rot) in &[(23, 3, 32, 32), (37, 3, 32, 24), (5, 2, 64, 64), (130, 4, 128, 128)] {
+    for &(rows, heads, hd, rot) in &[
+        (23, 3, 32, 32),
+        (37, 3, 32, 24),
+        (5, 2, 64, 64),
+        (130, 4, 128, 128),
+    ] {
         let stride = 2 * heads * hd + 3;
         let src = rng.normal(rows * stride);
         let cos = rng.uniform(rows * heads * rot / 2, 1.0);
         let sin = rng.uniform(rows * heads * rot / 2, 1.0);
-        p.op(format!("head_split_rope_heads {rows}x{heads}x{hd} rot {rot}"), |r| {
-            r.head_split_rope_heads(&src, rows, stride, heads * hd + 1, heads, hd, &cos, &sin, rot)
-        });
+        p.op(
+            format!("head_split_rope_heads {rows}x{heads}x{hd} rot {rot}"),
+            |r| {
+                r.head_split_rope_heads(
+                    &src,
+                    rows,
+                    stride,
+                    heads * hd + 1,
+                    heads,
+                    hd,
+                    &cos,
+                    &sin,
+                    rot,
+                )
+            },
+        );
     }
     for &(rows, heads, hd) in &[(1, 1, 8), (37, 3, 32), (300, 32, 64)] {
         let x = rng.normal(rows * heads * hd);
         let lg = rng.uniform(rows * heads, 4.0);
-        p.op(format!("head_gate {rows}x{heads}x{hd}"), |r| r.head_gate(&x, rows, heads, hd, &lg));
+        p.op(format!("head_gate {rows}x{heads}x{hd}"), |r| {
+            r.head_gate(&x, rows, heads, hd, &lg)
+        });
     }
 }
 
@@ -2107,7 +2149,6 @@ fn audio_models<B: Backend>(p: &mut Pair<'_, B>) {
         cpu.download(&wc)[..2 * on].to_vec(),
         2.0,
     );
-
 }
 
 /// The tiny DiT (synthetic weights) on mixed per-token timesteps, keyframes
@@ -2123,7 +2164,9 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
     let audio = rng.normal(na * cfg.audio_in_channels);
     let cv = rng.normal(lt * cfg.cross_attention_dim);
     let ca = rng.normal(lt * cfg.audio_cross_attention_dim);
-    let tv: Vec<f32> = (0..nv).map(|r| if r < h * w { 0.0 } else { 812.5 }).collect();
+    let tv: Vec<f32> = (0..nv)
+        .map(|r| if r < h * w { 0.0 } else { 812.5 })
+        .collect();
     let ta = [790.0f32];
     let kf: Vec<bool> = (0..nv).map(|r| r < h * w).collect();
     let src = Synthetic { seed: 7 };
@@ -2141,7 +2184,8 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
         stg: &[usize],
     ) -> Vec<f32> {
         let (f, h, w, na, lt) = geo;
-        let dit = LtxDit::load(be, cfg.clone(), src, &LoadOptions::default()).expect("tiny DiT loads");
+        let dit =
+            LtxDit::load(be, cfg.clone(), src, &LoadOptions::default()).expect("tiny DiT loads");
         let pos = dit.positions(be, &cfg.video_coords(f, h, w, 24.0), &cfg.audio_coords(na));
         let [v, a, c1, c2] = data.map(|d| be.upload(d));
         let inp = DitInputs {
@@ -2168,16 +2212,59 @@ fn dit_model<B: Backend>(p: &mut Pair<'_, B>) {
     }
     for cross in [true, false] {
         let data = [&video[..], &audio[..], &cv[..], &ca[..]];
-        let got = run(p.be, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross, &[]);
-        let want = run(&Cpu, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), cross, &[]);
+        let got = run(
+            p.be,
+            &cfg,
+            &src,
+            data,
+            &tv,
+            &ta,
+            &kf,
+            (f, h, w, na, lt),
+            cross,
+            &[],
+        );
+        let want = run(
+            &Cpu,
+            &cfg,
+            &src,
+            data,
+            &tv,
+            &ta,
+            &kf,
+            (f, h, w, na, lt),
+            cross,
+            &[],
+        );
         p.record(format!("ltx dit tiny (cross timestep {cross})"), got, want);
     }
     // STG: block 1's self-attentions perturbed (value passthrough).
     let data = [&video[..], &audio[..], &cv[..], &ca[..]];
-    let got = run(p.be, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), true, &[1]);
-    let want = run(&Cpu, &cfg, &src, data, &tv, &ta, &kf, (f, h, w, na, lt), true, &[1]);
+    let got = run(
+        p.be,
+        &cfg,
+        &src,
+        data,
+        &tv,
+        &ta,
+        &kf,
+        (f, h, w, na, lt),
+        true,
+        &[1],
+    );
+    let want = run(
+        &Cpu,
+        &cfg,
+        &src,
+        data,
+        &tv,
+        &ta,
+        &kf,
+        (f, h, w, na, lt),
+        true,
+        &[1],
+    );
     p.record("ltx dit tiny (STG block 1)", got, want);
-
 }
 
 // ---- ltx text ----
@@ -2201,7 +2288,6 @@ fn text_models<B: Backend>(p: &mut Pair<'_, B>) {
     let (gv, ga) = (be.download(&ctx.video), be.download(&ctx.audio));
     p.record("text connectors tiny (video)", gv, want.0);
     p.record("text connectors tiny (audio)", ga, want.1);
-
 }
 
 // ---- ltx vae ----
@@ -2384,7 +2470,12 @@ fn vae_model<B: Backend>(p: &mut Pair<'_, B>) {
     let x = bf16_all(&r.uniform(3 * 9 * 64 * 64, 1.0));
     let (gf, gm) = run(p.be, &z, &x);
     let (cf, cm) = run(&Cpu, &z, &x);
-    p.record_deep("vae tiny denormalize + decode [16, 2, 2, 2] → [3, 9, 64, 64]", gf, cf, 2.0);
+    p.record_deep(
+        "vae tiny denormalize + decode [16, 2, 2, 2] → [3, 9, 64, 64]",
+        gf,
+        cf,
+        2.0,
+    );
     p.record(
         "vae tiny encode + normalize [3, 9, 64, 64] → [16, 2, 2, 2]",
         gm,
@@ -2409,7 +2500,11 @@ fn upsampler_ops<B: Backend>(p: &mut Pair<'_, B>) {
             cpu.add_act(&cx, &cpu.upload(&y), n, act);
             cpu.download(&cx)
         };
-        p.record(format!("add_act {n} {act:?}"), got[..n].to_vec(), want[..n].to_vec());
+        p.record(
+            format!("add_act {n} {act:?}"),
+            got[..n].to_vec(),
+            want[..n].to_vec(),
+        );
     }
 }
 
@@ -2422,7 +2517,13 @@ fn upsampler_model<B: Backend>(p: &mut Pair<'_, B>) {
     let src = ltx_core::weights::Synthetic { seed: 13 };
     let (t, h, w) = (2, 3, 5);
     let x = Rng::new(17).normal(cfg.in_channels * t * h * w);
-    fn run<B: Backend>(be: &B, cfg: &LatentUpsamplerConfig, src: &dyn ltx_core::weights::WeightSource, x: &[f32], d: (usize, usize, usize)) -> Vec<f32> {
+    fn run<B: Backend>(
+        be: &B,
+        cfg: &LatentUpsamplerConfig,
+        src: &dyn ltx_core::weights::WeightSource,
+        x: &[f32],
+        d: (usize, usize, usize),
+    ) -> Vec<f32> {
         let up = LatentUpsampler::load(be, cfg.clone(), src).expect("tiny latent upsampler");
         let v = Vol {
             buf: be.upload(x),
@@ -2521,7 +2622,11 @@ fn ic_ops<B: Backend>(p: &mut Pair<'_, B>) {
             );
             cpu.download(&o)[..n * heads * d].to_vec()
         };
-        p.record(format!("attention_grouped h{heads} kv{kv} n{n} d{d} w{w0}/{w1}"), run(be), want);
+        p.record(
+            format!("attention_grouped h{heads} kv{kv} n{n} d{d} w{w0}/{w1}"),
+            run(be),
+            want,
+        );
     }
 }
 
@@ -2533,7 +2638,13 @@ fn upsampler_modes_model<B: Backend>(p: &mut Pair<'_, B>) {
     use crate::latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig, UpsampleMode};
     use crate::vae::Vol;
     let src = ltx_core::weights::Synthetic { seed: 23 };
-    fn run<B: Backend>(be: &B, cfg: &LatentUpsamplerConfig, src: &dyn ltx_core::weights::WeightSource, x: &[f32], d: (usize, usize, usize)) -> Vec<f32> {
+    fn run<B: Backend>(
+        be: &B,
+        cfg: &LatentUpsamplerConfig,
+        src: &dyn ltx_core::weights::WeightSource,
+        x: &[f32],
+        d: (usize, usize, usize),
+    ) -> Vec<f32> {
         let up = LatentUpsampler::load(be, cfg.clone(), src).expect("tiny latent upsampler");
         let v = Vol {
             buf: be.upload(x),
@@ -2555,7 +2666,11 @@ fn upsampler_modes_model<B: Backend>(p: &mut Pair<'_, B>) {
         let x = Rng::new(29).normal(cfg.in_channels * t * h * w);
         let got = run(p.be, &cfg, &src, &x, (t, h, w));
         let want = run(&Cpu, &cfg, &src, &x, (t, h, w));
-        p.record(format!("latent upsampler tiny {name} [16, 3, 4, 5]"), got, want);
+        p.record(
+            format!("latent upsampler tiny {name} [16, 3, 4, 5]"),
+            got,
+            want,
+        );
     }
 }
 
@@ -2572,15 +2687,33 @@ fn diffusion_decoder_model<B: Backend>(p: &mut Pair<'_, B>) {
     let z = Rng::new(37).normal(cfg.latent_channels * t * h * w);
     let (f, ph, pw) = cfg.pixel_dims(t, h, w);
     let noise = Rng::new(41).normal(cfg.out_channels * f * ph * pw);
-    fn run<B: Backend>(be: &B, cfg: &DiffusionDecoderConfig, src: &dyn ltx_core::weights::WeightSource, z: &[f32], d: (usize, usize, usize), noise: &[f32]) -> Vec<f32> {
+    fn run<B: Backend>(
+        be: &B,
+        cfg: &DiffusionDecoderConfig,
+        src: &dyn ltx_core::weights::WeightSource,
+        z: &[f32],
+        d: (usize, usize, usize),
+        noise: &[f32],
+    ) -> Vec<f32> {
         let dec = DiffusionDecoder::load(be, cfg.clone(), src).expect("tiny diffusion decoder");
-        let v = Vol { buf: be.upload(z), c: cfg.latent_channels, t: d.0, h: d.1, w: d.2 };
+        let v = Vol {
+            buf: be.upload(z),
+            c: cfg.latent_channels,
+            t: d.0,
+            h: d.1,
+            w: d.2,
+        };
         let y = dec.decode(be, &v, noise, None).expect("diffusion decode");
         be.download(&y.buf)[..y.len()].to_vec()
     }
     let got = run(p.be, &cfg, &src, &z, (t, h, w), &noise);
     let want = run(&Cpu, &cfg, &src, &z, (t, h, w), &noise);
-    p.record_deep("diffusion decoder tiny [16, 2, 3, 3] -> [3, 9, 48, 48]", got, want, 2.0);
+    p.record_deep(
+        "diffusion decoder tiny [16, 2, 3, 3] -> [3, 9, 48, 48]",
+        got,
+        want,
+        2.0,
+    );
 }
 
 /// Every tiny-model case of the decoders work (called from `models`).
@@ -2612,25 +2745,56 @@ fn decoders_ops<B: Backend>(p: &mut Pair<'_, B>) {
     // Windows of one chunk and of several (64 keys per chunk), shifted at
     // every border, kernels clamped to the grid, head dims 8 to 128.
     for &(heads, grid, kernel, d) in &[
-        (2usize, (3usize, 5usize, 6usize), (3usize, 3usize, 3usize), 16usize),
+        (
+            2usize,
+            (3usize, 5usize, 6usize),
+            (3usize, 3usize, 3usize),
+            16usize,
+        ),
         (1, (4, 7, 9), (3, 5, 5), 64),
         (3, (2, 3, 4), (3, 7, 7), 8),
         (2, (2, 4, 4), (1, 3, 3), 128),
         (2, (5, 8, 8), (3, 7, 7), 96),
     ] {
         let rows = grid.0 * grid.1 * grid.2;
-        let (q, k, v) = (r.normal(heads * rows * d), r.normal(heads * rows * d), r.normal(heads * rows * d));
+        let (q, k, v) = (
+            r.normal(heads * rows * d),
+            r.normal(heads * rows * d),
+            r.normal(heads * rows * d),
+        );
         let run = |b: &dyn Fn() -> Vec<f32>| b();
         let got = run(&|| {
             let o = be.alloc(rows * heads * d);
-            be.neighborhood_attention(&be.upload(&q), &be.upload(&k), &be.upload(&v), heads, grid, kernel, d, &o);
+            be.neighborhood_attention(
+                &be.upload(&q),
+                &be.upload(&k),
+                &be.upload(&v),
+                heads,
+                grid,
+                kernel,
+                d,
+                &o,
+            );
             be.download(&o)[..rows * heads * d].to_vec()
         });
         let want = run(&|| {
             let o = cpu.alloc(rows * heads * d);
-            cpu.neighborhood_attention(&cpu.upload(&q), &cpu.upload(&k), &cpu.upload(&v), heads, grid, kernel, d, &o);
+            cpu.neighborhood_attention(
+                &cpu.upload(&q),
+                &cpu.upload(&k),
+                &cpu.upload(&v),
+                heads,
+                grid,
+                kernel,
+                d,
+                &o,
+            );
             cpu.download(&o)[..rows * heads * d].to_vec()
         });
-        p.record(format!("neighborhood_attention h{heads} grid {grid:?} kernel {kernel:?} d{d}"), got, want);
+        p.record(
+            format!("neighborhood_attention h{heads} grid {grid:?} kernel {kernel:?} d{d}"),
+            got,
+            want,
+        );
     }
 }

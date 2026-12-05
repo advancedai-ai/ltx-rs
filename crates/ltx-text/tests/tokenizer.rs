@@ -58,8 +58,15 @@ fn gemma_manifest_matches_the_released_index() {
     };
     let m = ltx_text::gemma::manifest(&ltx_text::GemmaConfig::ltx25());
     for (name, _) in &m {
-        assert!(text.contains(&format!("\"{name}\"")), "`{name}` not in the index");
+        assert!(
+            text.contains(&format!("\"{name}\"")),
+            "`{name}` not in the index"
+        );
     }
     let lm_keys = text.matches("\"model.language_model.").count();
-    assert_eq!(lm_keys, m.len(), "the index has text-path keys the manifest lacks");
+    assert_eq!(
+        lm_keys,
+        m.len(),
+        "the index has text-path keys the manifest lacks"
+    );
 }

@@ -60,20 +60,37 @@ impl DecoderArgs {
 /// The tiny decoder on synthetic weights (patch 4: the 32× spatial / 8×
 /// temporal mapping of the tiny VAE, so a synthetic clip keeps its canvas).
 fn synthetic_config() -> DiffusionDecoderConfig {
-    DiffusionDecoderConfig { patch: 4, ..DiffusionDecoderConfig::tiny() }
+    DiffusionDecoderConfig {
+        patch: 4,
+        ..DiffusionDecoderConfig::tiny()
+    }
 }
 
-pub fn load_decoder<B: Backend>(be: &B, dir: Option<&Path>, synthetic: bool) -> Result<DiffusionDecoder<B>> {
+pub fn load_decoder<B: Backend>(
+    be: &B,
+    dir: Option<&Path>,
+    synthetic: bool,
+) -> Result<DiffusionDecoder<B>> {
     if synthetic {
-        return Ok(DiffusionDecoder::load(be, synthetic_config(), &Synthetic { seed: 13 })?);
+        return Ok(DiffusionDecoder::load(
+            be,
+            synthetic_config(),
+            &Synthetic { seed: 13 },
+        )?);
     }
-    let dir = dir.context("the diffusion decoder needs --diffusion-decoder <dir> or --model-dir")?;
+    let dir =
+        dir.context("the diffusion decoder needs --diffusion-decoder <dir> or --model-dir")?;
     let t0 = std::time::Instant::now();
-    let cfg = std::fs::read_to_string(dir.join("config.json")).with_context(|| format!("{}/config.json", dir.display()))?;
+    let cfg = std::fs::read_to_string(dir.join("config.json"))
+        .with_context(|| format!("{}/config.json", dir.display()))?;
     let cfg = DiffusionDecoderConfig::from_json(&serde_json::from_str(&cfg)?)?;
     let src = SafetensorsDir::open(dir).with_context(|| format!("open {}", dir.display()))?;
     let dec = DiffusionDecoder::load(be, cfg, &src)?;
-    eprintln!("diffusion decoder ({}) loaded in {:.1}s", dir.display(), t0.elapsed().as_secs_f64());
+    eprintln!(
+        "diffusion decoder ({}) loaded in {:.1}s",
+        dir.display(),
+        t0.elapsed().as_secs_f64()
+    );
     Ok(dec)
 }
 
@@ -93,9 +110,28 @@ pub fn decode_denoised<B: Backend>(
     let z = be.alloc(lc * d.base_tokens);
     be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
     let v = &p.vae;
-    let stats = Some((&v.latents_mean[..], &v.latents_std[..], v.cfg.scaling_factor));
-    let lat = Vol { buf: z, c: lc, t: lf, h: lh, w: lw };
-    Ok(pipeline_decode::decode_frames(be, dec, stats, &lat, &DecodeOptions { denormalize: true, ..opts.clone() })?)
+    let stats = Some((
+        &v.latents_mean[..],
+        &v.latents_std[..],
+        v.cfg.scaling_factor,
+    ));
+    let lat = Vol {
+        buf: z,
+        c: lc,
+        t: lf,
+        h: lh,
+        w: lw,
+    };
+    Ok(pipeline_decode::decode_frames(
+        be,
+        dec,
+        stats,
+        &lat,
+        &DecodeOptions {
+            denormalize: true,
+            ..opts.clone()
+        },
+    )?)
 }
 
 impl DecoderArgs {
@@ -113,7 +149,11 @@ impl DecoderArgs {
             .diffusion_decoder
             .clone()
             .or_else(|| {
-                crate::models::component_dir(run.model_dir.as_deref(), run.extras_dir.as_deref(), "diffusion_decoder")
+                crate::models::component_dir(
+                    run.model_dir.as_deref(),
+                    run.extras_dir.as_deref(),
+                    "diffusion_decoder",
+                )
             })
             .or_else(|| run.model_dir.as_ref().map(|m| m.join("diffusion_decoder")));
         load_decoder(be, dir.as_deref(), run.synthetic)
@@ -163,25 +203,56 @@ pub fn decode_dump<B: Backend>(be: &B, a: &DecodeArgs) -> Result<()> {
         .split(',')
         .map(|v| v.parse())
         .collect::<std::result::Result<_, _>>()?;
-    let [lf, lh, lw] = lat[..] else { bail!("dump latent dims: {lat:?}") };
+    let [lf, lh, lw] = lat[..] else {
+        bail!("dump latent dims: {lat:?}")
+    };
     let s = d.shape("final_video")?;
     let lc = s[1];
     let dec = load_decoder(be, a.decoder.as_deref(), a.synthetic)?;
     let vae = match &a.vae {
         Some(dir) => {
             let cfg = VaeConfig::from_json(&std::fs::read_to_string(dir.join("config.json"))?)?;
-            Some(VideoVae::load(be, cfg, &SafetensorsDir::open(dir)?, false, false)?)
+            Some(VideoVae::load(
+                be,
+                cfg,
+                &SafetensorsDir::open(dir)?,
+                false,
+                false,
+            )?)
         }
         None => None,
     };
     let rows = be.upload(&d.get("final_video", &s)?[..lf * lh * lw * lc]);
     let z = be.alloc(lc * lf * lh * lw);
     be.unpatchify(&rows, 0, lc, 0, lc, lf, lh, lw, (1, 1, 1), &z);
-    let stats = vae.as_ref().map(|v| (&v.latents_mean[..], &v.latents_std[..], v.cfg.scaling_factor));
-    let opts = DecodeOptions { denormalize: !a.no_denormalize, steps: a.steps, seed: a.seed, noise: None };
+    let stats = vae.as_ref().map(|v| {
+        (
+            &v.latents_mean[..],
+            &v.latents_std[..],
+            v.cfg.scaling_factor,
+        )
+    });
+    let opts = DecodeOptions {
+        denormalize: !a.no_denormalize,
+        steps: a.steps,
+        seed: a.seed,
+        noise: None,
+    };
     be.sync();
     let t0 = std::time::Instant::now();
-    let px = pipeline_decode::decode(be, &dec, stats, &Vol { buf: z, c: lc, t: lf, h: lh, w: lw }, &opts)?;
+    let px = pipeline_decode::decode(
+        be,
+        &dec,
+        stats,
+        &Vol {
+            buf: z,
+            c: lc,
+            t: lf,
+            h: lh,
+            w: lw,
+        },
+        &opts,
+    )?;
     be.sync();
     eprintln!(
         "{}: diffusion decode {:.2}s -> {:?}",

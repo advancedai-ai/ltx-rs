@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn ltx(args: &[&str], dir: &Path) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_ltx")).args(args).current_dir(dir).output().expect("run ltx");
+    let out = Command::new(env!("CARGO_BIN_EXE_ltx"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run ltx");
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(out.status.success(), "{err}");
     err
@@ -38,14 +42,34 @@ fn write_wav(p: &Path, rate: u32, samples: &[i16]) {
 fn image_crf_motion_speed_and_audio_condition() {
     let dir = std::env::temp_dir().join(format!("ltx-cli-cond-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let img = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/runs/2026-12-03-runpod-pro6000-first-real/06-i2v.jpg");
-    let ffmpeg = Command::new("ffmpeg").arg("-version").output().is_ok_and(|o| o.status.success());
+    let img = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/runs/2026-12-03-runpod-pro6000-first-real/06-i2v.jpg");
+    let ffmpeg = Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success());
     let wav = dir.join("a.wav");
-    let s: Vec<i16> = (0..12000).map(|i| ((i as f32 * 0.07).sin() * 9000.0) as i16).collect();
+    let s: Vec<i16> = (0..12000)
+        .map(|i| ((i as f32 * 0.07).sin() * 9000.0) as i16)
+        .collect();
     write_wav(&wav, 22050, &s);
     let mut args = vec![
-        "generate", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--out", "c",
-        "--cond", img.to_str().unwrap(), "--motion-speed", "0.5", "--cond-audio", "a.wav", "--sigmas", "stage2",
+        "generate",
+        "--synthetic",
+        "--backend",
+        "cpu",
+        "--prompt",
+        "a fox",
+        "--out",
+        "c",
+        "--cond",
+        img.to_str().unwrap(),
+        "--motion-speed",
+        "0.5",
+        "--cond-audio",
+        "a.wav",
+        "--sigmas",
+        "stage2",
     ];
     if !ffmpeg {
         eprintln!("no ffmpeg on PATH: --cond-crf 0");

@@ -77,7 +77,13 @@ fn run(src: &SafetensorsDir, cross: bool, iso: bool, layers: Option<usize>) -> R
     run_stg(src, cross, iso, layers, &[])
 }
 
-fn run_stg(src: &SafetensorsDir, cross: bool, iso: bool, layers: Option<usize>, stg: &[usize]) -> Run {
+fn run_stg(
+    src: &SafetensorsDir,
+    cross: bool,
+    iso: bool,
+    layers: Option<usize>,
+    stg: &[usize],
+) -> Run {
     let be = Cpu;
     let cfg = LtxDitConfig::tiny();
     let dit = LtxDit::load(&be, cfg.clone(), src, &LoadOptions::default()).unwrap();

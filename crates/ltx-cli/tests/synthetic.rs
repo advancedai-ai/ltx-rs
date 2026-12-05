@@ -11,7 +11,11 @@ fn ltx(args: &[&str], dir: &std::path::Path) {
         .current_dir(dir)
         .output()
         .expect("run ltx");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn y4m_frames(p: &std::path::Path) -> usize {
@@ -28,11 +32,33 @@ fn wav_samples(p: &std::path::Path) -> usize {
 fn generate_and_chain_on_the_synthetic_stack() {
     let dir = std::env::temp_dir().join(format!("ltx-cli-synth-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    ltx(&["generate", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--out", "one"], &dir);
+    ltx(
+        &[
+            "generate",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--prompt",
+            "a fox",
+            "--out",
+            "one",
+        ],
+        &dir,
+    );
     assert_eq!(y4m_frames(&dir.join("one.y4m")), 17);
     // The two-stage recipe with the tiny latent upsampler: 64×64 → 128×128.
     ltx(
-        &["generate", "--synthetic", "--backend", "cpu", "--two-stage", "--prompt", "a fox", "--out", "two"],
+        &[
+            "generate",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--two-stage",
+            "--prompt",
+            "a fox",
+            "--out",
+            "two",
+        ],
         &dir,
     );
     assert_eq!(y4m_frames(&dir.join("two.y4m")), 17);
@@ -40,11 +66,26 @@ fn generate_and_chain_on_the_synthetic_stack() {
     let head = String::from_utf8_lossy(&head[..64]);
     assert!(head.contains(" W128 H128 "), "{head}");
     // The same soundtrack length as the one-stage clip (the vocoder's raw output).
-    assert_eq!(wav_samples(&dir.join("two.wav")), wav_samples(&dir.join("one.wav")));
+    assert_eq!(
+        wav_samples(&dir.join("two.wav")),
+        wav_samples(&dir.join("one.wav"))
+    );
     ltx(
         &[
-            "chain", "--synthetic", "--backend", "cpu", "--frames", "25", "--clips", "3", "--prompt", "a fox",
-            "--next-prompt", "a dog", "--out", "chain",
+            "chain",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--frames",
+            "25",
+            "--clips",
+            "3",
+            "--prompt",
+            "a fox",
+            "--next-prompt",
+            "a dog",
+            "--out",
+            "chain",
         ],
         &dir,
     );
@@ -62,23 +103,63 @@ fn diffusion_decode_and_upsample_options_on_the_synthetic_stack() {
     let dir = std::env::temp_dir().join(format!("ltx-cli-synth-dd-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ltx"))
-        .args(["generate", "--synthetic", "--backend", "cpu", "--diffusion-decode", "--prompt", "a fox", "--out", "dd"])
+        .args([
+            "generate",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--diffusion-decode",
+            "--prompt",
+            "a fox",
+            "--out",
+            "dd",
+        ])
         .env("LTX_DUMP", dir.join("dump.safetensors"))
         .current_dir(&dir)
         .output()
         .expect("run ltx");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(y4m_frames(&dir.join("dd.y4m")), 17);
     let head = std::fs::read(dir.join("dd.y4m")).unwrap();
     assert!(String::from_utf8_lossy(&head[..64]).contains(" W64 H64 "));
     assert!(wav_samples(&dir.join("dd.wav")) > 0);
-    ltx(&["decode", "--synthetic", "--backend", "cpu", "--dump", "dump.safetensors", "--out", "dec"], &dir);
+    ltx(
+        &[
+            "decode",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--dump",
+            "dump.safetensors",
+            "--out",
+            "dec",
+        ],
+        &dir,
+    );
     // The same decoder, latents and seed (0 vs the clip's 42: other noise).
     assert_eq!(y4m_frames(&dir.join("dec.y4m")), 17);
     ltx(
         &[
-            "generate", "--synthetic", "--backend", "cpu", "--two-stage", "--adain-factor", "0.5", "--tone-map", "0.5",
-            "--diffusion-decode", "--decode-steps", "2", "--prompt", "a fox", "--out", "two",
+            "generate",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--two-stage",
+            "--adain-factor",
+            "0.5",
+            "--tone-map",
+            "0.5",
+            "--diffusion-decode",
+            "--decode-steps",
+            "2",
+            "--prompt",
+            "a fox",
+            "--out",
+            "two",
         ],
         &dir,
     );
@@ -94,14 +175,45 @@ fn guided_full_recipe_on_the_synthetic_stack() {
     let dir = std::env::temp_dir().join(format!("ltx-cli-synth-full-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     ltx(
-        &["generate", "--synthetic", "--backend", "cpu", "--recipe", "full", "--steps", "3", "--prompt", "a fox", "--out", "full"],
+        &[
+            "generate",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--recipe",
+            "full",
+            "--steps",
+            "3",
+            "--prompt",
+            "a fox",
+            "--out",
+            "full",
+        ],
         &dir,
     );
     assert_eq!(y4m_frames(&dir.join("full.y4m")), 17);
     ltx(
         &[
-            "chain", "--synthetic", "--backend", "cpu", "--recipe", "full", "--steps", "2", "--frames", "25", "--clips",
-            "2", "--prompt", "a fox", "--negative-prompt", "", "--stg-blocks", "0,1", "--out", "chain",
+            "chain",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--recipe",
+            "full",
+            "--steps",
+            "2",
+            "--frames",
+            "25",
+            "--clips",
+            "2",
+            "--prompt",
+            "a fox",
+            "--negative-prompt",
+            "",
+            "--stg-blocks",
+            "0,1",
+            "--out",
+            "chain",
         ],
         &dir,
     );
@@ -125,14 +237,40 @@ fn enhance_prompt_on_the_synthetic_stack() {
     };
     let enhanced = |o: &std::process::Output| {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.starts_with("enhanced prompt: a ")).count()
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| l.starts_with("enhanced prompt: a "))
+            .count()
     };
-    let o = run(&["generate", "--synthetic", "--backend", "cpu", "--enhance-prompt", "--prompt", "a fox", "--out", "one"]);
+    let o = run(&[
+        "generate",
+        "--synthetic",
+        "--backend",
+        "cpu",
+        "--enhance-prompt",
+        "--prompt",
+        "a fox",
+        "--out",
+        "one",
+    ]);
     assert_eq!(enhanced(&o), 1);
     assert_eq!(y4m_frames(&dir.join("one.y4m")), 17);
     let o = run(&[
-        "chain", "--synthetic", "--backend", "cpu", "--frames", "25", "--clips", "2", "--enhance-prompt", "--prompt",
-        "a fox", "--next-prompt", "a dog", "--out", "chain",
+        "chain",
+        "--synthetic",
+        "--backend",
+        "cpu",
+        "--frames",
+        "25",
+        "--clips",
+        "2",
+        "--enhance-prompt",
+        "--prompt",
+        "a fox",
+        "--next-prompt",
+        "a dog",
+        "--out",
+        "chain",
     ]);
     assert_eq!(enhanced(&o), 2);
     // I2V enhancement from a frame condition.
@@ -141,7 +279,19 @@ fn enhance_prompt_on_the_synthetic_stack() {
         *p = image::Rgb([(x * 6) as u8, (y * 10) as u8, 128]);
     }
     im.save(dir.join("c.png")).unwrap();
-    let o = run(&["generate", "--synthetic", "--backend", "cpu", "--enhance-prompt", "--cond", "c.png", "--prompt", "a fox", "--out", "i2v"]);
+    let o = run(&[
+        "generate",
+        "--synthetic",
+        "--backend",
+        "cpu",
+        "--enhance-prompt",
+        "--cond",
+        "c.png",
+        "--prompt",
+        "a fox",
+        "--out",
+        "i2v",
+    ]);
     assert_eq!(enhanced(&o), 1);
     assert_eq!(y4m_frames(&dir.join("i2v.y4m")), 17);
     let _ = std::fs::remove_dir_all(&dir);
@@ -157,8 +307,18 @@ fn dfr_on_the_synthetic_stack() {
     std::fs::create_dir_all(&dir).unwrap();
     ltx(
         &[
-            "dfr", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--rounds", "1", "--temporal-stub",
-            "--epilogue", "--out", "dfr",
+            "dfr",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--prompt",
+            "a fox",
+            "--rounds",
+            "1",
+            "--temporal-stub",
+            "--epilogue",
+            "--out",
+            "dfr",
         ],
         &dir,
     );
@@ -172,9 +332,41 @@ fn dfr_on_the_synthetic_stack() {
         .join("../ltx-model/tests/fixtures/ic_lora_tiny.safetensors");
     let lora = format!("{}:0.5", lora.display());
     ltx(
-        &["dfr", "--synthetic", "--backend", "cpu", "--prompt", "a fox", "--rounds", "1", "--lora", &lora, "--out", "dfr2"],
+        &[
+            "dfr",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--prompt",
+            "a fox",
+            "--rounds",
+            "1",
+            "--lora",
+            &lora,
+            "--out",
+            "dfr2",
+        ],
         &dir,
     );
     assert_eq!(y4m_frames(&dir.join("dfr2.y4m")), 81);
+    // `generate --lora` merges a LoRA into the DiT at load.
+    ltx(
+        &[
+            "generate",
+            "--synthetic",
+            "--backend",
+            "cpu",
+            "--prompt",
+            "a fox",
+            "--motion-speed",
+            "0.5",
+            "--lora",
+            &lora,
+            "--out",
+            "lora",
+        ],
+        &dir,
+    );
+    assert!(dir.join("lora.y4m").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }

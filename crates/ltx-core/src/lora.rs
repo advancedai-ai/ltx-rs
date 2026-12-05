@@ -48,12 +48,30 @@ pub fn ltx_original_to_diffusers(name: &str) -> Option<(&'static str, String)> {
         for (old, new) in [
             ("patchify_proj", "proj_in"),
             ("audio_patchify_proj", "audio_proj_in"),
-            ("av_ca_video_scale_shift_adaln_single", "av_cross_attn_video_scale_shift"),
-            ("av_ca_a2v_gate_adaln_single", "av_cross_attn_video_a2v_gate"),
-            ("av_ca_audio_scale_shift_adaln_single", "av_cross_attn_audio_scale_shift"),
-            ("av_ca_v2a_gate_adaln_single", "av_cross_attn_audio_v2a_gate"),
-            ("scale_shift_table_a2v_ca_video", "video_a2v_cross_attn_scale_shift_table"),
-            ("scale_shift_table_a2v_ca_audio", "audio_a2v_cross_attn_scale_shift_table"),
+            (
+                "av_ca_video_scale_shift_adaln_single",
+                "av_cross_attn_video_scale_shift",
+            ),
+            (
+                "av_ca_a2v_gate_adaln_single",
+                "av_cross_attn_video_a2v_gate",
+            ),
+            (
+                "av_ca_audio_scale_shift_adaln_single",
+                "av_cross_attn_audio_scale_shift",
+            ),
+            (
+                "av_ca_v2a_gate_adaln_single",
+                "av_cross_attn_audio_v2a_gate",
+            ),
+            (
+                "scale_shift_table_a2v_ca_video",
+                "video_a2v_cross_attn_scale_shift_table",
+            ),
+            (
+                "scale_shift_table_a2v_ca_audio",
+                "audio_a2v_cross_attn_scale_shift_table",
+            ),
             ("q_norm", "norm_q"),
             ("k_norm", "norm_k"),
             ("audio_prompt_adaln_single", "audio_prompt_adaln"),
@@ -726,14 +744,26 @@ mod tests {
     fn ltx_original_keys() {
         let m = |k: &str| ltx_original_to_diffusers(k).map(|(c, k)| (c, k));
         let t = |k: &str| Some(("transformer", k.to_string()));
-        assert_eq!(m("diffusion_model.patchify_proj.lora_A.weight"), t("proj_in.lora_A.weight"));
-        assert_eq!(m("diffusion_model.audio_patchify_proj.lora_B.weight"), t("audio_proj_in.lora_B.weight"));
-        assert_eq!(m("diffusion_model.adaln_single.linear.lora_A.weight"), t("time_embed.linear.lora_A.weight"));
+        assert_eq!(
+            m("diffusion_model.patchify_proj.lora_A.weight"),
+            t("proj_in.lora_A.weight")
+        );
+        assert_eq!(
+            m("diffusion_model.audio_patchify_proj.lora_B.weight"),
+            t("audio_proj_in.lora_B.weight")
+        );
+        assert_eq!(
+            m("diffusion_model.adaln_single.linear.lora_A.weight"),
+            t("time_embed.linear.lora_A.weight")
+        );
         assert_eq!(
             m("diffusion_model.audio_adaln_single.emb.timestep_embedder.linear_1.lora_A.weight"),
             t("audio_time_embed.emb.timestep_embedder.linear_1.lora_A.weight")
         );
-        assert_eq!(m("diffusion_model.audio_prompt_adaln_single.linear.lora_A.weight"), t("audio_prompt_adaln.linear.lora_A.weight"));
+        assert_eq!(
+            m("diffusion_model.audio_prompt_adaln_single.linear.lora_A.weight"),
+            t("audio_prompt_adaln.linear.lora_A.weight")
+        );
         assert_eq!(
             m("diffusion_model.av_ca_a2v_gate_adaln_single.linear.lora_A.weight"),
             t("av_cross_attn_video_a2v_gate.linear.lora_A.weight")

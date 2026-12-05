@@ -23,12 +23,16 @@ fn rel(a: &[f32], b: &[f32]) -> f32 {
 
 #[test]
 fn released_vae_decodes_real_latents_like_diffusers() {
-    let (Some(dir), Some(refp)) = (std::env::var_os("LTX_REAL_VAE"), std::env::var_os("LTX_REAL_VAE_REF")) else {
+    let (Some(dir), Some(refp)) = (
+        std::env::var_os("LTX_REAL_VAE"),
+        std::env::var_os("LTX_REAL_VAE_REF"),
+    ) else {
         eprintln!("skipped: set LTX_REAL_VAE and LTX_REAL_VAE_REF");
         return;
     };
     let dir = PathBuf::from(dir);
-    let cfg = VaeConfig::from_json(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+    let cfg =
+        VaeConfig::from_json(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
     let src = SafetensorsDir::open(&dir).unwrap();
     let be = Cpu;
     let vae = VideoVae::load(&be, cfg, &src, false, true).unwrap();
@@ -56,5 +60,8 @@ fn released_vae_decodes_real_latents_like_diffusers() {
     let want = r.get("out", &s).unwrap();
     let e = rel(&be.download(&out.buf)[..want.len()], &want);
     eprintln!("frames   {s:?} rel {e:.2e}");
-    assert!(e < 2e-3 && worst < 2e-3, "stage {worst:.2e}, frames {e:.2e}");
+    assert!(
+        e < 2e-3 && worst < 2e-3,
+        "stage {worst:.2e}, frames {e:.2e}"
+    );
 }
