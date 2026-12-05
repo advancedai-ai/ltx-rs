@@ -142,17 +142,29 @@ pub fn manifest(cfg: &GemmaConfig) -> Manifest {
         ] {
             m.push((format!("{p}.{n}.weight"), vec![h]));
         }
-        m.push((format!("{p}.self_attn.q_proj.weight"), vec![cfg.heads * hd, h]));
+        m.push((
+            format!("{p}.self_attn.q_proj.weight"),
+            vec![cfg.heads * hd, h],
+        ));
         m.push((format!("{p}.self_attn.k_proj.weight"), vec![kvh * hd, h]));
         if has_v {
             m.push((format!("{p}.self_attn.v_proj.weight"), vec![kvh * hd, h]));
         }
-        m.push((format!("{p}.self_attn.o_proj.weight"), vec![h, cfg.heads * hd]));
+        m.push((
+            format!("{p}.self_attn.o_proj.weight"),
+            vec![h, cfg.heads * hd],
+        ));
         m.push((format!("{p}.self_attn.q_norm.weight"), vec![hd]));
         m.push((format!("{p}.self_attn.k_norm.weight"), vec![hd]));
-        m.push((format!("{p}.mlp.gate_proj.weight"), vec![cfg.intermediate, h]));
+        m.push((
+            format!("{p}.mlp.gate_proj.weight"),
+            vec![cfg.intermediate, h],
+        ));
         m.push((format!("{p}.mlp.up_proj.weight"), vec![cfg.intermediate, h]));
-        m.push((format!("{p}.mlp.down_proj.weight"), vec![h, cfg.intermediate]));
+        m.push((
+            format!("{p}.mlp.down_proj.weight"),
+            vec![h, cfg.intermediate],
+        ));
     }
     m
 }
@@ -377,7 +389,10 @@ impl<B: Backend> Gemma<B> {
         for &id in ids {
             let id = id as usize;
             if id >= self.cfg.vocab {
-                return Err(Error::Msg(format!("token id {id} ≥ vocab {}", self.cfg.vocab)));
+                return Err(Error::Msg(format!(
+                    "token id {id} ≥ vocab {}",
+                    self.cfg.vocab
+                )));
             }
             match &self.embed {
                 EmbedTable::F32(t) => {
@@ -409,7 +424,13 @@ impl<B: Backend> Gemma<B> {
                 "Gemma loaded without resident layers: use encode_streamed".into(),
             ));
         }
-        self.run(be, ids, pos0, &mut |l| Ok(LayerHandle::Borrowed(&self.layers[l])), sink)
+        self.run(
+            be,
+            ids,
+            pos0,
+            &mut |l| Ok(LayerHandle::Borrowed(&self.layers[l])),
+            sink,
+        )
     }
 
     /// [`Gemma::encode`] reading each layer from `src` as it is needed.
@@ -491,7 +512,15 @@ impl<B: Backend> Gemma<B> {
             let (hd, kvh, has_v) = cfg.attn_dims(l);
             let (cos, sin) = if lay.full { (&gc, &gs) } else { (&lc, &ls) };
             let width = lay.qkv.rows;
-            be.rms_norm(&h, n, hdim, Some(&lay.in_ln), Modulation::None, eps, &normed);
+            be.rms_norm(
+                &h,
+                n,
+                hdim,
+                Some(&lay.in_ln),
+                Modulation::None,
+                eps,
+                &normed,
+            );
             lay.qkv.apply(be, &normed, 0, n, &qkv, 0, None);
             let rope = || Rope { cos, sin, rot: hd };
             be.head_split(
@@ -501,7 +530,10 @@ impl<B: Backend> Gemma<B> {
                 0,
                 cfg.heads,
                 hd,
-                Some(HeadNorm { w: Some(&lay.q_norm), eps }),
+                Some(HeadNorm {
+                    w: Some(&lay.q_norm),
+                    eps,
+                }),
                 Some(rope()),
                 &qh,
             );
@@ -513,15 +545,36 @@ impl<B: Backend> Gemma<B> {
                 kcol,
                 kvh,
                 hd,
-                Some(HeadNorm { w: Some(&lay.k_norm), eps }),
+                Some(HeadNorm {
+                    w: Some(&lay.k_norm),
+                    eps,
+                }),
                 Some(rope()),
                 &kh,
             );
             let vcol = if has_v { kcol + kvh * hd } else { kcol };
-            be.head_split(&qkv, n, width, vcol, kvh, hd, Some(HeadNorm { w: None, eps }), None, &vh);
+            be.head_split(
+                &qkv,
+                n,
+                width,
+                vcol,
+                kvh,
+                hd,
+                Some(HeadNorm { w: None, eps }),
+                None,
+                &vh,
+            );
             be.attention(&qh, &kh, &vh, cfg.heads, kvh, n, n, hd, true, &o);
             lay.o.apply(be, &o, 0, n, &a, 0, None);
-            be.rms_norm(&a, n, hdim, Some(&lay.post_attn_ln), Modulation::None, eps, &a2);
+            be.rms_norm(
+                &a,
+                n,
+                hdim,
+                Some(&lay.post_attn_ln),
+                Modulation::None,
+                eps,
+                &a2,
+            );
             be.residual_rms_norm(
                 &h,
                 &a2,
@@ -539,14 +592,30 @@ impl<B: Backend> Gemma<B> {
             // Elementwise product: a per-"channel" scale with one element per channel.
             be.channel_affine(&g, n * i, 1, &u, None, &m);
             lay.down.apply(be, &m, 0, n, &a, 0, None);
-            be.rms_norm(&a, n, hdim, Some(&lay.post_ff_ln), Modulation::None, eps, &a2);
+            be.rms_norm(
+                &a,
+                n,
+                hdim,
+                Some(&lay.post_ff_ln),
+                Modulation::None,
+                eps,
+                &a2,
+            );
             // h = (h + ff) · layer_scalar.
             be.axpby(&h, 0, lay.scalar, &a2, 0, lay.scalar, n * hdim);
             if l + 1 < cfg.layers() {
                 sink(l + 1, &h)?;
             }
         }
-        be.rms_norm(&h, n, hdim, Some(&self.norm), Modulation::None, eps, &normed);
+        be.rms_norm(
+            &h,
+            n,
+            hdim,
+            Some(&self.norm),
+            Modulation::None,
+            eps,
+            &normed,
+        );
         sink(cfg.layers(), &normed)
     }
 }

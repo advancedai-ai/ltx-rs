@@ -13,10 +13,13 @@ use std::path::PathBuf;
 fn rel(a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len());
     let scale = b.iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
-    a.iter()
-        .zip(b)
-        .fold(0f32, |m, (x, y)| if (x - y).is_nan() { f32::INFINITY } else { m.max((x - y).abs()) })
-        / scale
+    a.iter().zip(b).fold(0f32, |m, (x, y)| {
+        if (x - y).is_nan() {
+            f32::INFINITY
+        } else {
+            m.max((x - y).abs())
+        }
+    }) / scale
 }
 
 #[test]
@@ -24,7 +27,10 @@ fn parity_text_connectors() {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/text_connectors_tiny.safetensors");
     if !p.is_file() {
-        eprintln!("skipped: {} is absent (run scripts/reference/fixtures_text.py)", p.display());
+        eprintln!(
+            "skipped: {} is absent (run scripts/reference/fixtures_text.py)",
+            p.display()
+        );
         return;
     }
     let src = SafetensorsDir::open(&p).unwrap();
@@ -50,9 +56,7 @@ fn parity_text_connectors() {
                 }
             }
         }
-        let ctx = conn
-            .forward_stacked(&be, &be.upload(&lm), n, t)
-            .unwrap();
+        let ctx = conn.forward_stacked(&be, &be.upload(&lm), n, t).unwrap();
         let ev = rel(&be.download(&ctx.video), &video[bi * t * 64..][..t * 64]);
         let ea = rel(&be.download(&ctx.audio), &audio[bi * t * 32..][..t * 32]);
         assert_eq!(ctx.mask, emask[bi * t..][..t].to_vec(), "mask, prompt {bi}");
@@ -78,7 +82,10 @@ fn connectors_manifest_matches_the_released_header() {
     let m = ltx_model::connectors::manifest(&ConnectorsConfig::ltx25());
     for (name, shape) in &m {
         let dims: Vec<String> = shape.iter().map(|d| d.to_string()).collect();
-        let want = format!("\"{name}\":{{\"dtype\":\"BF16\",\"shape\":[{}]", dims.join(","));
+        let want = format!(
+            "\"{name}\":{{\"dtype\":\"BF16\",\"shape\":[{}]",
+            dims.join(",")
+        );
         assert!(text.contains(&want), "`{name}` {shape:?} not in the header");
     }
     assert_eq!(text.matches("\"data_offsets\"").count(), m.len());

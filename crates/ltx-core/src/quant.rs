@@ -716,7 +716,10 @@ impl Nvfp4 {
                 (packed, sc)
             })
             .collect();
-        let (mut packed, mut scales) = (Vec::with_capacity(rows * cols / 2), Vec::with_capacity(rows * groups));
+        let (mut packed, mut scales) = (
+            Vec::with_capacity(rows * cols / 2),
+            Vec::with_capacity(rows * groups),
+        );
         for (p, s) in per_row {
             packed.extend(p);
             scales.extend(s);
@@ -1300,7 +1303,13 @@ mod tests {
             q.for_key("transformer_blocks.3.audio_ff.net.2"),
             WeightQuant::Int8
         );
-        for m in ["attn1", "attn2", "audio_attn1", "audio_to_video_attn", "video_to_audio_attn"] {
+        for m in [
+            "attn1",
+            "attn2",
+            "audio_attn1",
+            "audio_to_video_attn",
+            "video_to_audio_attn",
+        ] {
             assert_eq!(
                 q.for_key(&format!("transformer_blocks.3.{m}.to_out.0")),
                 WeightQuant::Int8,
@@ -1392,15 +1401,27 @@ mod nvfp4_quantize_tests {
         let (rows, cols) = (7, 64);
         // bf16-representable, as the oracle rounds to bf16 first (an f32
         // value a hair across an E2M1 boundary would flip a code).
-        let w: Vec<f32> = rng.normal(rows * cols).iter().map(|&v| bf16_round(v)).collect();
+        let w: Vec<f32> = rng
+            .normal(rows * cols)
+            .iter()
+            .map(|&v| bf16_round(v))
+            .collect();
         let q = Nvfp4::quantize(&w, rows, cols, true);
         // Dequantising equals the activation oracle's rounding of the same
         // values (same tensor scale, same per-16 blocks) up to its bf16 pre-round.
         let d = q.dequantize();
         let want = Nvfp4::round_rows(&w.iter().map(|&v| bf16_round(v)).collect::<Vec<_>>(), cols);
-        let err = d.iter().zip(&want).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+        let err = d
+            .iter()
+            .zip(&want)
+            .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
         assert!(err < 1e-6, "{err}");
-        let rel = d.iter().zip(&w).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt()
+        let rel = d
+            .iter()
+            .zip(&w)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f32>()
+            .sqrt()
             / w.iter().map(|b| b * b).sum::<f32>().sqrt();
         assert!(rel < 0.15, "{rel}");
     }

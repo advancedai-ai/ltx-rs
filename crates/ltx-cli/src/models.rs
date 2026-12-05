@@ -42,7 +42,12 @@ impl<B: Backend> Text<B> {
     }
 
     /// [`Self::encode`] through other connectors (a LoRA-merged copy).
-    pub fn encode_with(&self, be: &B, connectors: &Connectors<B>, prompt: &str) -> Result<TextContext<B>> {
+    pub fn encode_with(
+        &self,
+        be: &B,
+        connectors: &Connectors<B>,
+        prompt: &str,
+    ) -> Result<TextContext<B>> {
         let ids = match &self.tokenizer {
             Some(t) => t.encode(prompt, self.max_len)?,
             // Synthetic: bytes as ids in the tiny vocabulary.
@@ -53,8 +58,18 @@ impl<B: Backend> Text<B> {
                 .map(|b| b as u32 % self.gemma.cfg.vocab as u32)
                 .collect(),
         };
-        let layers = self.layers.as_ref().map(|d| d as &dyn ltx_core::weights::WeightSource);
-        Ok(ltx_text::encode_ids_from(be, &self.gemma, layers, connectors, &ids, self.max_len)?)
+        let layers = self
+            .layers
+            .as_ref()
+            .map(|d| d as &dyn ltx_core::weights::WeightSource);
+        Ok(ltx_text::encode_ids_from(
+            be,
+            &self.gemma,
+            layers,
+            connectors,
+            &ids,
+            self.max_len,
+        )?)
     }
 }
 
@@ -86,11 +101,17 @@ pub fn extras_root(model_dir: Option<&Path>, extras_dir: Option<&Path>) -> Optio
 
 /// A component's directory: `<model_dir>/<sub>` when it is there, else
 /// `<extras>/<sub>` ([`extras_root`]) when that is; `None` when neither is.
-pub fn component_dir(model_dir: Option<&Path>, extras_dir: Option<&Path>, sub: &str) -> Option<PathBuf> {
+pub fn component_dir(
+    model_dir: Option<&Path>,
+    extras_dir: Option<&Path>,
+    sub: &str,
+) -> Option<PathBuf> {
     if let Some(p) = model_dir.map(|m| m.join(sub)).filter(|p| p.is_dir()) {
         return Some(p);
     }
-    extras_root(model_dir, extras_dir).map(|e| e.join(sub)).filter(|p| p.is_dir())
+    extras_root(model_dir, extras_dir)
+        .map(|e| e.join(sub))
+        .filter(|p| p.is_dir())
 }
 
 pub struct Loaded<B: Backend> {
@@ -158,7 +179,11 @@ fn with_lora<T>(
     let out = load(&m)?;
     let unused = m.unused();
     if !unused.is_empty() {
-        bail!("{what}: {} LoRA modules match nothing, first `{}`", unused.len(), unused[0]);
+        bail!(
+            "{what}: {} LoRA modules match nothing, first `{}`",
+            unused.len(),
+            unused[0]
+        );
     }
     Ok(out)
 }
@@ -169,7 +194,10 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             bail!("--transformer-dir loads real weights; --synthetic has none");
         }
         let s = Synthetic { seed: 7 };
-        let (dl, cl) = (adapters(&a.lora, "transformer")?, adapters(&a.lora, "connectors")?);
+        let (dl, cl) = (
+            adapters(&a.lora, "transformer")?,
+            adapters(&a.lora, "connectors")?,
+        );
         let dit = with_lora(&s, &dl, "transformer", |w| {
             LtxDit::load(be, LtxDitConfig::tiny(), w, &LoadOptions { quant: a.quant })
         })?;
@@ -183,9 +211,15 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             (None, None)
         };
         let gemma = Gemma::load(be, &s, GemmaConfig::tiny(), WeightQuant::Native, true)?;
-        let connectors = with_lora(&s, &cl, "connectors", |w| Connectors::load(be, w, ConnectorsConfig::tiny()))?;
+        let connectors = with_lora(&s, &cl, "connectors", |w| {
+            Connectors::load(be, w, ConnectorsConfig::tiny())
+        })?;
         let upsampler = match a.upsampler {
-            true => Some(LatentUpsampler::load(be, LatentUpsamplerConfig::tiny(), &s)?),
+            true => Some(LatentUpsampler::load(
+                be,
+                LatentUpsamplerConfig::tiny(),
+                &s,
+            )?),
             false => None,
         };
         return Ok(Loaded {
@@ -210,8 +244,14 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         bail!("--model-dir <Lightricks/LTX-2.5-Diffusers download> or --synthetic");
     };
     let t0 = std::time::Instant::now();
-    let tdir = a.transformer_dir.clone().unwrap_or_else(|| root.join("transformer"));
-    let (dl, cl) = (adapters(&a.lora, "transformer")?, adapters(&a.lora, "connectors")?);
+    let tdir = a
+        .transformer_dir
+        .clone()
+        .unwrap_or_else(|| root.join("transformer"));
+    let (dl, cl) = (
+        adapters(&a.lora, "transformer")?,
+        adapters(&a.lora, "connectors")?,
+    );
     let dit_cfg = LtxDitConfig::from_json(&json_in(&tdir)?)?;
     let dit = with_lora(
         &SafetensorsDir::open(&tdir).with_context(|| format!("open {}", tdir.display()))?,
@@ -219,7 +259,11 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         "transformer",
         |w| LtxDit::load(be, dit_cfg, w, &LoadOptions { quant: a.quant }),
     )?;
-    eprintln!("transformer ({}) loaded in {:.1}s", tdir.display(), t0.elapsed().as_secs_f64());
+    eprintln!(
+        "transformer ({}) loaded in {:.1}s",
+        tdir.display(),
+        t0.elapsed().as_secs_f64()
+    );
     let vae = VideoVae::load(
         be,
         VaeConfig::from_json(&json(root, "vae")?)?,
@@ -229,8 +273,16 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     )?;
     let (audio_vae, vocoder) = if a.audio {
         (
-            Some(AudioVae::load(be, AudioVaeConfig::ltx25(), &dir(root, "audio_vae")?)?),
-            Some(Vocoder::load(be, VocoderConfig::ltx25(), &dir(root, "vocoder")?)?),
+            Some(AudioVae::load(
+                be,
+                AudioVaeConfig::ltx25(),
+                &dir(root, "audio_vae")?,
+            )?),
+            Some(Vocoder::load(
+                be,
+                VocoderConfig::ltx25(),
+                &dir(root, "vocoder")?,
+            )?),
         )
     } else {
         (None, None)
@@ -250,13 +302,20 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     let resident = match std::env::var("LTX_TEXT_RESIDENT").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => be.memory_free().is_some_and(|free| free as u64 >= need + reserve),
+        _ => be
+            .memory_free()
+            .is_some_and(|free| free as u64 >= need + reserve),
     };
     eprintln!(
         "text encoder: {} ({:.1} GB; device free {})",
-        if resident { "resident" } else { "streamed per prompt" },
+        if resident {
+            "resident"
+        } else {
+            "streamed per prompt"
+        },
         need as f64 / 1e9,
-        be.memory_free().map_or("unknown".into(), |f| format!("{:.1} GB", f as f64 / 1e9))
+        be.memory_free()
+            .map_or("unknown".into(), |f| format!("{:.1} GB", f as f64 / 1e9))
     );
     let gemma = Gemma::open(be, &te, GemmaConfig::ltx25(), WeightQuant::Native, resident)?;
     let connectors = with_lora(&dir(root, "connectors")?, &cl, "connectors", |w| {
@@ -276,15 +335,24 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     };
     let duration = match component_dir(Some(root), a.extras_dir.as_deref(), "duration_head") {
         Some(d) => {
-            let cfg: serde_json::Value = serde_json::from_str(&json_in(&d)?).context("duration_head/config.json")?;
+            let cfg: serde_json::Value =
+                serde_json::from_str(&json_in(&d)?).context("duration_head/config.json")?;
             let src = SafetensorsDir::open(&d).with_context(|| format!("open {}", d.display()))?;
-            Some(DurationHead::load(be, &src, DurationHeadConfig::from_json(&cfg)?)?)
+            Some(DurationHead::load(
+                be,
+                &src,
+                DurationHeadConfig::from_json(&cfg)?,
+            )?)
         }
         None => None,
     };
     let tok = root.join("tokenizer").join("tokenizer.json");
-    let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
-    eprintln!("all components loaded in {:.1}s", t0.elapsed().as_secs_f64());
+    let tokenizer =
+        Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
+    eprintln!(
+        "all components loaded in {:.1}s",
+        t0.elapsed().as_secs_f64()
+    );
     Ok(Loaded {
         upsampler,
         duration,
@@ -312,30 +380,48 @@ pub fn load_detailer<B: Backend>(
     a: &LoadArgs,
     lora: &[(PathBuf, f32)],
 ) -> Result<(LtxDit<B>, Option<Connectors<B>>)> {
-    let (dl, cl) = (adapters(lora, "transformer")?, adapters(lora, "connectors")?);
+    let (dl, cl) = (
+        adapters(lora, "transformer")?,
+        adapters(lora, "connectors")?,
+    );
     if dl.is_empty() {
-        bail!("--lora: no transformer modules in {:?}", lora.iter().map(|(p, _)| p).collect::<Vec<_>>());
+        bail!(
+            "--lora: no transformer modules in {:?}",
+            lora.iter().map(|(p, _)| p).collect::<Vec<_>>()
+        );
     }
     let opts = LoadOptions { quant: a.quant };
     if a.synthetic {
         let s = Synthetic { seed: 7 };
-        let dit = with_lora(&s, &dl, "transformer", |w| LtxDit::load(be, LtxDitConfig::tiny(), w, &opts))?;
+        let dit = with_lora(&s, &dl, "transformer", |w| {
+            LtxDit::load(be, LtxDitConfig::tiny(), w, &opts)
+        })?;
         let conn = match cl.is_empty() {
             true => None,
-            false => Some(with_lora(&s, &cl, "connectors", |w| Connectors::load(be, w, ConnectorsConfig::tiny()))?),
+            false => Some(with_lora(&s, &cl, "connectors", |w| {
+                Connectors::load(be, w, ConnectorsConfig::tiny())
+            })?),
         };
         return Ok((dit, conn));
     }
     let root = a.model_dir.as_deref().context("--model-dir")?;
-    let tdir = a.transformer_dir.clone().unwrap_or_else(|| root.join("transformer"));
+    let tdir = a
+        .transformer_dir
+        .clone()
+        .unwrap_or_else(|| root.join("transformer"));
     let cfg = LtxDitConfig::from_json(&json_in(&tdir)?)?;
     let src = SafetensorsDir::open(&tdir).with_context(|| format!("open {}", tdir.display()))?;
-    let dit = with_lora(&src, &dl, "transformer", |w| LtxDit::load(be, cfg, w, &opts))?;
+    let dit = with_lora(&src, &dl, "transformer", |w| {
+        LtxDit::load(be, cfg, w, &opts)
+    })?;
     let conn = match cl.is_empty() {
         true => None,
-        false => Some(with_lora(&dir(root, "connectors")?, &cl, "connectors", |w| {
-            Connectors::load(be, w, ConnectorsConfig::ltx25())
-        })?),
+        false => Some(with_lora(
+            &dir(root, "connectors")?,
+            &cl,
+            "connectors",
+            |w| Connectors::load(be, w, ConnectorsConfig::ltx25()),
+        )?),
     };
     Ok((dit, conn))
 }
@@ -345,10 +431,17 @@ pub fn load_detailer<B: Backend>(
 /// synthetic weights).
 pub fn load_temporal_upsampler<B: Backend>(be: &B, a: &LoadArgs) -> Result<LatentUpsampler<B>> {
     if a.synthetic {
-        let cfg = LatentUpsamplerConfig::tiny_with(ltx_model::latent_upsampler::UpsampleMode::Temporal, 3);
+        let cfg = LatentUpsamplerConfig::tiny_with(
+            ltx_model::latent_upsampler::UpsampleMode::Temporal,
+            3,
+        );
         return Ok(LatentUpsampler::load(be, cfg, &Synthetic { seed: 13 })?);
     }
-    let Some(d) = component_dir(a.model_dir.as_deref(), a.extras_dir.as_deref(), "temporal_latent_upsampler") else {
+    let Some(d) = component_dir(
+        a.model_dir.as_deref(),
+        a.extras_dir.as_deref(),
+        "temporal_latent_upsampler",
+    ) else {
         bail!(
             "no temporal_latent_upsampler/ under --model-dir or the extras tree (--extras-dir, default <model-dir>/../ltx25-extras)"
         );
@@ -357,7 +450,11 @@ pub fn load_temporal_upsampler<B: Backend>(be: &B, a: &LoadArgs) -> Result<Laten
         serde_json::from_str(&json_in(&d)?).context("temporal_latent_upsampler/config.json")?;
     let cfg = LatentUpsamplerConfig::from_json(&cfg)?;
     if cfg.mode != ltx_model::latent_upsampler::UpsampleMode::Temporal {
-        bail!("{}: not a temporal ×2 upsampler ({:?})", d.display(), cfg.mode);
+        bail!(
+            "{}: not a temporal ×2 upsampler ({:?})",
+            d.display(),
+            cfg.mode
+        );
     }
     let src = SafetensorsDir::open(&d).with_context(|| format!("open {}", d.display()))?;
     eprintln!("temporal latent upsampler: {}", d.display());
@@ -378,15 +475,29 @@ mod tests {
         let other = d.join("other");
         std::fs::create_dir_all(other.join("prompt_enhancer")).unwrap();
         // The model directory first, then the sibling tree.
-        assert_eq!(component_dir(Some(&model), None, "duration_head"), Some(model.join("duration_head")));
+        assert_eq!(
+            component_dir(Some(&model), None, "duration_head"),
+            Some(model.join("duration_head"))
+        );
         assert_eq!(
             component_dir(Some(&model), None, "temporal_latent_upsampler"),
-            Some(model.join("..").join("ltx25-extras").join("temporal_latent_upsampler"))
+            Some(
+                model
+                    .join("..")
+                    .join("ltx25-extras")
+                    .join("temporal_latent_upsampler")
+            )
         );
         assert_eq!(component_dir(Some(&model), None, "prompt_enhancer"), None);
         // An explicit --extras-dir replaces the sibling.
-        assert_eq!(component_dir(Some(&model), Some(&other), "prompt_enhancer"), Some(other.join("prompt_enhancer")));
-        assert_eq!(component_dir(Some(&model), Some(&other), "temporal_latent_upsampler"), None);
+        assert_eq!(
+            component_dir(Some(&model), Some(&other), "prompt_enhancer"),
+            Some(other.join("prompt_enhancer"))
+        );
+        assert_eq!(
+            component_dir(Some(&model), Some(&other), "temporal_latent_upsampler"),
+            None
+        );
         std::fs::remove_dir_all(&d).ok();
     }
 }

@@ -15,11 +15,7 @@
 
 use ltx_core::{Error, Result, backend::Backend, chain::Frames, rng::Rng};
 
-use crate::{
-    diffusion_decoder::DiffusionDecoder,
-    pipeline::to_frames,
-    vae::Vol,
-};
+use crate::{diffusion_decoder::DiffusionDecoder, pipeline::to_frames, vae::Vol};
 
 #[derive(Debug, Clone)]
 pub struct DecodeOptions {
@@ -35,7 +31,12 @@ pub struct DecodeOptions {
 
 impl Default for DecodeOptions {
     fn default() -> Self {
-        Self { denormalize: true, steps: None, seed: 0, noise: None }
+        Self {
+            denormalize: true,
+            steps: None,
+            seed: 0,
+            noise: None,
+        }
     }
 }
 
@@ -55,24 +56,44 @@ pub fn decode<B: Backend>(
     let n = dec.cfg.out_channels * f * h * w;
     let noise = match &opts.noise {
         Some(x) if x.len() == n => x.clone(),
-        Some(_) => return Err(Error::Config("diffusion decode: supplied noise has the wrong size".into())),
+        Some(_) => {
+            return Err(Error::Config(
+                "diffusion decode: supplied noise has the wrong size".into(),
+            ));
+        }
         None => Rng::new(opts.seed).normal(n),
     };
     if !opts.denormalize {
         return dec.decode(be, latents, &noise, opts.steps);
     }
-    let (mean, std, sf) = vae_stats.unwrap_or((&dec.latents_mean, &dec.latents_std, dec.cfg.scaling_factor));
+    let (mean, std, sf) =
+        vae_stats.unwrap_or((&dec.latents_mean, &dec.latents_std, dec.cfg.scaling_factor));
     let c = latents.c;
     if mean.len() != c || std.len() != c {
-        return Err(Error::Config("diffusion decode: latent statistics of the wrong width".into()));
+        return Err(Error::Config(
+            "diffusion decode: latent statistics of the wrong width".into(),
+        ));
     }
     let scale = be.upload(&std.iter().map(|s| s / sf).collect::<Vec<_>>());
     let shift = be.upload(mean);
     let z = be.alloc(latents.len());
-    be.channel_affine(&latents.buf, c, latents.t * latents.h * latents.w, &scale, Some(&shift), &z);
+    be.channel_affine(
+        &latents.buf,
+        c,
+        latents.t * latents.h * latents.w,
+        &scale,
+        Some(&shift),
+        &z,
+    );
     dec.decode(
         be,
-        &Vol { buf: z, c, t: latents.t, h: latents.h, w: latents.w },
+        &Vol {
+            buf: z,
+            c,
+            t: latents.t,
+            h: latents.h,
+            w: latents.w,
+        },
         &noise,
         opts.steps,
     )

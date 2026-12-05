@@ -30,7 +30,11 @@ pub fn to_frames(images: &[Image]) -> Result<Frames> {
     let mut data = Vec::with_capacity(images.len() * w * h * 3);
     for im in images {
         if (im.width, im.height) != (w, h) {
-            bail!("frames differ in size: {}x{} and {w}x{h}", im.width, im.height);
+            bail!(
+                "frames differ in size: {}x{} and {w}x{h}",
+                im.width,
+                im.height
+            );
         }
         data.extend_from_slice(&im.rgb);
     }
@@ -40,7 +44,11 @@ pub fn to_frames(images: &[Image]) -> Result<Frames> {
 /// 16-bit PCM WAV of `[C, S]` audio (mono duplicated to stereo).
 pub fn write_audio(path: &Path, a: &Audio, rate: u32) -> Result<()> {
     let l = a.channel(0).to_vec();
-    let r = if a.channels > 1 { a.channel(1).to_vec() } else { l.clone() };
+    let r = if a.channels > 1 {
+        a.channel(1).to_vec()
+    } else {
+        l.clone()
+    };
     write_wav(path, &[l, r], rate)
 }
 

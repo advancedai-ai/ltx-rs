@@ -315,7 +315,10 @@ pub fn neighborhood_attention_reference(
             let (y0, kh) = na_window_start(yi, gh, kernel.1);
             let (x0, kw) = na_window_start(xi, gw, kernel.2);
             let keys: Vec<usize> = (t0..t0 + kt)
-                .flat_map(|t| (y0..y0 + kh).flat_map(move |y| (x0..x0 + kw).map(move |x| (t * gh + y) * gw + x)))
+                .flat_map(|t| {
+                    (y0..y0 + kh)
+                        .flat_map(move |y| (x0..x0 + kw).map(move |x| (t * gh + y) * gw + x))
+                })
                 .collect();
             let mut p = vec![0f32; keys.len()];
             for h in 0..heads {
@@ -1926,7 +1929,10 @@ impl Backend for Cpu {
             return;
         }
         let r = r.r();
-        x.w()[..n].par_iter_mut().zip(&r[..n]).for_each(|(v, rv)| *v = act(a, *v + rv));
+        x.w()[..n]
+            .par_iter_mut()
+            .zip(&r[..n])
+            .for_each(|(v, rv)| *v = act(a, *v + rv));
     }
 
     // ---- ltx ic ----
@@ -1947,7 +1953,18 @@ impl Backend for Cpu {
         let g: Vec<u32> = groups.r()[..n].iter().map(|x| x.to_bits()).collect();
         let w = weights.r()[..n].to_vec();
         let mut out = out.w();
-        attention_grouped_reference_into(&q, &k, &v, heads, kv_heads, n, d, &g, &w, &mut out[..n * heads * d]);
+        attention_grouped_reference_into(
+            &q,
+            &k,
+            &v,
+            heads,
+            kv_heads,
+            n,
+            d,
+            &g,
+            &w,
+            &mut out[..n * heads * d],
+        );
     }
 
     // ---- ltx decoders ----
@@ -2448,16 +2465,26 @@ mod decoders_tests {
         let (heads, grid, d) = (2, (2, 3, 4), 8);
         let rows = 24;
         let mut r = Rng::new(3);
-        let (q, k, v) = (r.normal(heads * rows * d), r.normal(heads * rows * d), r.normal(heads * rows * d));
+        let (q, k, v) = (
+            r.normal(heads * rows * d),
+            r.normal(heads * rows * d),
+            r.normal(heads * rows * d),
+        );
         let mut a = vec![0f32; rows * heads * d];
         let mut b = vec![0f32; rows * heads * d];
         neighborhood_attention_reference(&q, &k, &v, heads, grid, (2, 3, 4), d, &mut a);
         attention_reference_into(&q, &k, &v, heads, heads, rows, rows, d, false, &mut b);
-        let e = a.iter().zip(&b).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+        let e = a
+            .iter()
+            .zip(&b)
+            .fold(0f32, |m, (x, y)| m.max((x - y).abs()));
         assert!(e < 1e-5, "{e}");
         // A smaller window differs.
         neighborhood_attention_reference(&q, &k, &v, heads, grid, (1, 3, 3), d, &mut a);
-        let e = a.iter().zip(&b).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+        let e = a
+            .iter()
+            .zip(&b)
+            .fold(0f32, |m, (x, y)| m.max((x - y).abs()));
         assert!(e > 1e-3);
     }
 }

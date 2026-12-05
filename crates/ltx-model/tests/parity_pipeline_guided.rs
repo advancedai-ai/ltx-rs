@@ -29,8 +29,11 @@ use std::path::PathBuf;
 const TOL: f32 = 2e-3;
 
 fn open(name: &str) -> SafetensorsDir {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
-    SafetensorsDir::open(&p).unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    SafetensorsDir::open(&p)
+        .unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
 }
 
 fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
@@ -41,29 +44,57 @@ fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
 fn rel(what: &str, a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len(), "{what}: lengths");
     let scale = b.iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
-    let e = a
-        .iter()
-        .zip(b)
-        .fold(0f32, |m, (x, y)| if (x - y).is_nan() { f32::INFINITY } else { m.max((x - y).abs()) })
-        / scale;
+    let e = a.iter().zip(b).fold(0f32, |m, (x, y)| {
+        if (x - y).is_nan() {
+            f32::INFINITY
+        } else {
+            m.max((x - y).abs())
+        }
+    }) / scale;
     eprintln!("  {what}: {e:.2e}");
     e
 }
 
 fn pipeline(be: &Cpu) -> Pipeline<Cpu> {
     Pipeline {
-        dit: LtxDit::load(be, LtxDitConfig::tiny(), &open("dit_tiny.safetensors"), &LoadOptions::default())
+        dit: LtxDit::load(
+            be,
+            LtxDitConfig::tiny(),
+            &open("dit_tiny.safetensors"),
+            &LoadOptions::default(),
+        )
+        .unwrap(),
+        vae: VideoVae::load(
+            be,
+            VaeConfig::tiny(),
+            &open("vae_tiny.safetensors"),
+            true,
+            true,
+        )
+        .unwrap(),
+        audio_vae: Some(
+            AudioVae::load(
+                be,
+                AudioVaeConfig::tiny(),
+                &open("audio_vae_tiny.safetensors"),
+            )
             .unwrap(),
-        vae: VideoVae::load(be, VaeConfig::tiny(), &open("vae_tiny.safetensors"), true, true).unwrap(),
-        audio_vae: Some(AudioVae::load(be, AudioVaeConfig::tiny(), &open("audio_vae_tiny.safetensors")).unwrap()),
-        vocoder: Some(Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap()),
+        ),
+        vocoder: Some(
+            Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap(),
+        ),
     }
 }
 
 /// A prompt's connector context from its stacked, left-padded Gemma states
 /// (the real rows, layer-major, as `parity_text` does).
 fn context(be: &Cpu, fx: &SafetensorsDir, prefix: &str) -> TextContext<Cpu> {
-    let conn = Connectors::load(be, &open("text_connectors_tiny.safetensors"), ConnectorsConfig::tiny()).unwrap();
+    let conn = Connectors::load(
+        be,
+        &open("text_connectors_tiny.safetensors"),
+        ConnectorsConfig::tiny(),
+    )
+    .unwrap();
     let (stacked, s) = get(fx, &format!("{prefix}.stacked"));
     let (mask, _) = get(fx, &format!("{prefix}.mask"));
     let (t, cl) = (s[0], s[1]);
@@ -117,10 +148,18 @@ fn case(name: &str, conds: &[(isize, f32)], steps: usize, scales: GuidanceScales
     )
     .unwrap();
     let schedule = Schedule::full(steps, plan.tokens()).unwrap();
-    eprintln!("case {name} ({} tokens, sigmas {:?}):", plan.tokens(), schedule.sigmas);
+    eprintln!(
+        "case {name} ({} tokens, sigmas {:?}):",
+        plan.tokens(),
+        schedule.sigmas
+    );
     let want_sigmas = get(&fx, &format!("{name}.sigmas")).0;
     assert_eq!(
-        schedule.sigmas.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        schedule
+            .sigmas
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
         want_sigmas.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
         "schedule"
     );
@@ -130,18 +169,35 @@ fn case(name: &str, conds: &[(isize, f32)], steps: usize, scales: GuidanceScales
         seed: 0,
         conditions,
         audio: true,
-        noise: Some((get(&fx, &format!("{name}.noise_video")).0, get(&fx, &format!("{name}.noise_audio")).0)),
+        noise: Some((
+            get(&fx, &format!("{name}.noise_video")).0,
+            get(&fx, &format!("{name}.noise_audio")).0,
+        )),
         guidance: Some(Guidance {
             scales,
             negative: cfg.then_some(&neg),
         }),
         extras: Default::default(),
     };
-    let d = pipe.denoise(&be, &ctx, &req, &mut Timings::default(), &mut |_, _| {}).unwrap();
-    let mut worst = rel("final latents", &d.latents, &get(&fx, &format!("{name}.latents")).0);
-    worst = worst.max(rel("final audio latents", &d.audio, &get(&fx, &format!("{name}.audio_latents")).0));
+    let d = pipe
+        .denoise(&be, &ctx, &req, &mut Timings::default(), &mut |_, _| {})
+        .unwrap();
+    let mut worst = rel(
+        "final latents",
+        &d.latents,
+        &get(&fx, &format!("{name}.latents")).0,
+    );
+    worst = worst.max(rel(
+        "final audio latents",
+        &d.audio,
+        &get(&fx, &format!("{name}.audio_latents")).0,
+    ));
     let px = pipe.decode_video(&be, &d).unwrap();
-    worst = worst.max(rel("decoded video", &be.download(&px.buf), &get(&fx, &format!("{name}.decoded")).0));
+    worst = worst.max(rel(
+        "decoded video",
+        &be.download(&px.buf),
+        &get(&fx, &format!("{name}.decoded")).0,
+    ));
     assert!(worst <= TOL, "case {name}: {worst:.3e} > {TOL:e}");
 }
 

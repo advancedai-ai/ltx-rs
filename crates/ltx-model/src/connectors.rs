@@ -248,10 +248,8 @@ impl<B: Backend> Stack<B> {
                 ff_out: plain(be, src, &format!("{b}.ff.net.2"), d, 4 * d)?,
             });
         }
-        let registers = be.upload(&src.get(
-            &format!("{p}.learnable_registers"),
-            &[cfg.registers, d],
-        )?);
+        let registers =
+            be.upload(&src.get(&format!("{p}.learnable_registers"), &[cfg.registers, d])?);
         // Input projection: permute `c·L + l` → `l·C + c` and fold the scale.
         let (c, l) = (all.caption_channels, all.text_proj_in_factor);
         let f = c * l;
@@ -517,7 +515,9 @@ impl<B: Backend> Connectors<B> {
     pub fn finish(&self, be: &B, inp: ConnectorInput<B>, seq_len: usize) -> Result<TextContext<B>> {
         let n = inp.n;
         if let Some(l) = inp.seen.iter().position(|s| !s) {
-            return Err(Error::Msg(format!("text connectors: hidden state {l} missing")));
+            return Err(Error::Msg(format!(
+                "text connectors: hidden state {l} missing"
+            )));
         }
         if n > seq_len {
             return Err(Error::Msg(format!(

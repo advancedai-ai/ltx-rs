@@ -31,8 +31,8 @@
 use crate::connectors::TextContext;
 use crate::dit::{DitInputs, VideoSelfMask};
 use crate::pipeline::{
-    FrameCondition, GuidanceScales, Denoised, Pipeline, Timings, concat_coords, condition_pixels, keyframe_coords,
-    rescale_cfg,
+    Denoised, FrameCondition, GuidanceScales, Pipeline, Timings, concat_coords, condition_pixels,
+    keyframe_coords, rescale_cfg,
 };
 use crate::vae::Vol;
 use ltx_core::{
@@ -105,7 +105,12 @@ pub struct HdrRequest {
 
 /// The scene-embedding file's context (`video_context` `[S, video inner]`,
 /// `audio_context` `[S, audio inner]`), as the connectors' output.
-pub fn scene_context<B: Backend>(be: &B, video: &[f32], audio: &[f32], rows: usize) -> TextContext<B> {
+pub fn scene_context<B: Backend>(
+    be: &B,
+    video: &[f32],
+    audio: &[f32],
+    rows: usize,
+) -> TextContext<B> {
     TextContext {
         video: be.upload(video),
         audio: be.upload(audio),
@@ -172,7 +177,10 @@ fn bilinear(x: &[f32], t: usize, sh: usize, sw: usize, nh: usize, nw: usize) -> 
 pub fn hdr_reference_pixels(f: &Frames, w: usize, h: usize, keep: usize) -> Result<Vec<f32>> {
     let (mut sh, mut sw) = (f.h - f.h % 32, f.w - f.w % 32);
     if sh == 0 || sw == 0 {
-        return Err(Error::Geometry(format!("a {}x{} reference is under 32 pixels", f.w, f.h)));
+        return Err(Error::Geometry(format!(
+            "a {}x{} reference is under 32 pixels",
+            f.w, f.h
+        )));
     }
     let mut x = normalized(f, keep);
     if (sh, sw) != (f.h, f.w) {
@@ -219,7 +227,9 @@ pub fn hdr_reference_pixels(f: &Frames, w: usize, h: usize, keep: usize) -> Resu
 pub fn downsample_mask(m: &PixelMask, lf: usize, lh: usize, lw: usize) -> Result<Vec<f32>> {
     // `adaptive_avg_pool2d`: bin i spans [⌊i·S/n⌋, ⌈(i+1)·S/n⌉).
     let bins = |n: usize, s: usize| -> Vec<(usize, usize)> {
-        (0..n).map(|i| (i * s / n, ((i + 1) * s).div_ceil(n))).collect()
+        (0..n)
+            .map(|i| (i * s / n, ((i + 1) * s).div_ceil(n)))
+            .collect()
     };
     let (by, bx) = (bins(lh, m.h), bins(lw, m.w));
     let mut spatial = vec![0f32; m.f * lh * lw];
@@ -256,7 +266,9 @@ pub fn downsample_mask(m: &PixelMask, lf: usize, lh: usize, lw: usize) -> Result
     } else {
         // Only the first frame survives: `lf` latent frames need `lf` rows.
         if lf != 1 {
-            return Err(Error::Geometry("a one-frame attention mask for a multi-frame reference".into()));
+            return Err(Error::Geometry(
+                "a one-frame attention mask for a multi-frame reference".into(),
+            ));
         }
     }
     Ok(out)
@@ -303,7 +315,11 @@ pub fn hdr_to_srgb8(lin: &[f32]) -> Vec<u8> {
     lin.iter()
         .map(|&v| {
             let x = v.clamp(0.0, 1.0);
-            let s = if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+            let s = if x <= 0.0031308 {
+                x * 12.92
+            } else {
+                1.055 * x.powf(1.0 / 2.4) - 0.055
+            };
             (s * 255.0 + 0.5) as u8
         })
         .collect()
@@ -337,7 +353,14 @@ struct Loop<'a, B: Backend> {
 }
 
 impl<B: Backend> Pipeline<B> {
-    fn encode_pixels(&self, be: &B, px: &[f32], t: usize, h: usize, w: usize) -> Result<(Vec<f32>, (usize, usize, usize))> {
+    fn encode_pixels(
+        &self,
+        be: &B,
+        px: &[f32],
+        t: usize,
+        h: usize,
+        w: usize,
+    ) -> Result<(Vec<f32>, (usize, usize, usize))> {
         let lc = self.dit.cfg.in_channels;
         let x = Vol {
             buf: be.upload(px),
@@ -374,7 +397,9 @@ impl<B: Backend> Pipeline<B> {
         let cfg = &self.dit.cfg;
         let lc = cfg.in_channels;
         if self.vae.cfg.latent_channels != lc {
-            return Err(Error::Config("VAE latent channels differ from the DiT's".into()));
+            return Err(Error::Config(
+                "VAE latent channels differ from the DiT's".into(),
+            ));
         }
         let (sr, tr) = (self.vae.cfg.spatial_ratio(), self.vae.cfg.temporal_ratio());
         let (lf, lh, lw) = ((g.frames - 1) / tr + 1, g.height / sr, g.width / sr);
@@ -406,22 +431,36 @@ impl<B: Backend> Pipeline<B> {
         let mut clean = vec![0f32; prefix * lc];
         let mut placed = plan.conditions.iter();
         for c in conditions {
-            let idx = if c.index < 0 { c.index.rem_euclid(lf as isize) as usize } else { c.index as usize };
+            let idx = if c.index < 0 {
+                c.index.rem_euclid(lf as isize) as usize
+            } else {
+                c.index as usize
+            };
             if idx >= lf {
                 continue;
             }
             let p = placed.next().expect("one placement per kept condition");
             let px = condition_pixels(&c.frames, g.width, g.height, p.pixel_frames);
             let (rows, _) = self.encode_pixels(be, &px, p.pixel_frames, g.height, g.width)?;
-            clean[p.token_offset * lc..(p.token_offset + p.tokens) * lc].copy_from_slice(&rows[..p.tokens * lc]);
+            clean[p.token_offset * lc..(p.token_offset + p.tokens) * lc]
+                .copy_from_slice(&rows[..p.tokens * lc]);
         }
         let mut mask = plan.mask.clone();
         let mut coords = cfg.video_coords(lf, lh, lw, cond_fps);
         for p in plan.conditions.iter().filter(|p| p.latent_index > 0) {
-            coords = concat_coords(&coords, &keyframe_coords(p, lh, lw, cfg.vae_scale_factors, cond_fps));
+            coords = concat_coords(
+                &coords,
+                &keyframe_coords(p, lh, lw, cfg.vae_scale_factors, cond_fps),
+            );
         }
         let mut groups: Vec<u32> = (0..prefix)
-            .map(|r| if r < plan.base_tokens { ic::NOISY } else { ic::PREFIX })
+            .map(|r| {
+                if r < plan.base_tokens {
+                    ic::NOISY
+                } else {
+                    ic::PREFIX
+                }
+            })
             .collect();
         let mut weights = vec![1f32; prefix];
         let mut ref_counts = Vec::new();
@@ -473,7 +512,9 @@ impl<B: Backend> Pipeline<B> {
             ));
         }
         timings.encode_s = t0.elapsed().as_secs_f64();
-        let self_mask = attention.filter(|_| !refs.is_empty()).map(|_| VideoSelfMask::new(be, &groups, &weights));
+        let self_mask = attention
+            .filter(|_| !refs.is_empty())
+            .map(|_| VideoSelfMask::new(be, &groups, &weights));
         Ok(Prepared {
             clean,
             mask,
@@ -494,10 +535,15 @@ impl<B: Backend> Pipeline<B> {
         on_step: &mut dyn FnMut(usize, usize),
     ) -> Result<Denoised> {
         if !(req.motion_speed > 0.0) {
-            return Err(Error::Config(format!("motion_speed {} must be positive", req.motion_speed)));
+            return Err(Error::Config(format!(
+                "motion_speed {} must be positive",
+                req.motion_speed
+            )));
         }
         if !(0.0..=1.0).contains(&req.attention_strength) {
-            return Err(Error::Config("conditioning_attention_strength must lie in [0, 1]".into()));
+            return Err(Error::Config(
+                "conditioning_attention_strength must lie in [0, 1]".into(),
+            ));
         }
         let cond_fps = req.geometry.fps / req.motion_speed;
         let attention = (req.attention_strength < 1.0 || req.attention_mask.is_some())
@@ -591,7 +637,10 @@ impl<B: Backend> Pipeline<B> {
     pub fn decode_hdr(&self, be: &B, d: &Denoised) -> Result<(Vec<f32>, (usize, usize, usize))> {
         let px = self.decode_video(be, d)?;
         let x = be.download(&px.buf);
-        Ok((hdr_frames(&x[..3 * px.t * px.h * px.w], px.t, px.h, px.w), (px.t, px.h, px.w)))
+        Ok((
+            hdr_frames(&x[..3 * px.t * px.h * px.w], px.t, px.h, px.w),
+            (px.t, px.h, px.w),
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -636,13 +685,20 @@ impl<B: Backend> Pipeline<B> {
         let guidance = lp.guidance.filter(|g| g.active());
         if let Some(gs) = guidance {
             if gs.do_cfg() && lp.negative.is_none() {
-                return Err(Error::Config("CFG needs the negative prompt's context".into()));
+                return Err(Error::Config(
+                    "CFG needs the negative prompt's context".into(),
+                ));
             }
             if gs.do_stg() && gs.stg_blocks.is_empty() {
-                return Err(Error::Config("STG needs spatio-temporal guidance blocks".into()));
+                return Err(Error::Config(
+                    "STG needs spatio-temporal guidance blocks".into(),
+                ));
             }
             if let Some(&b) = gs.stg_blocks.iter().find(|&&b| b >= cfg.layers) {
-                return Err(Error::Config(format!("STG block {b} of a {}-block DiT", cfg.layers)));
+                return Err(Error::Config(format!(
+                    "STG block {b} of a {}-block DiT",
+                    cfg.layers
+                )));
             }
         }
         let steps = lp.schedule.steps();
@@ -679,7 +735,12 @@ impl<B: Backend> Pipeline<B> {
                 va.truncate(na * la);
                 (vv, va)
             };
-            let x0 = |x: &[f32], v: &[f32]| x.iter().zip(v).map(|(xj, vj)| xj - vj * s).collect::<Vec<f32>>();
+            let x0 = |x: &[f32], v: &[f32]| {
+                x.iter()
+                    .zip(v)
+                    .map(|(xj, vj)| xj - vj * s)
+                    .collect::<Vec<f32>>()
+            };
             let (vv, va) = forward(ctx, false, &[]);
             let mut gv = x0(&x, &vv);
             let mut ga = x0(&xa, &va);
@@ -696,7 +757,12 @@ impl<B: Backend> Pipeline<B> {
                 }
                 if gs.do_modality() {
                     let (mv, ma) = forward(ctx, true, &[]);
-                    terms.push((x0(&x, &mv), x0(&xa, &ma), gs.modality - 1.0, gs.audio_modality - 1.0));
+                    terms.push((
+                        x0(&x, &mv),
+                        x0(&xa, &ma),
+                        gs.modality - 1.0,
+                        gs.audio_modality - 1.0,
+                    ));
                 }
                 for (uv, ua, kv, ka) in &terms {
                     for ((o, pp), u) in gv.iter_mut().zip(&pv).zip(uv) {
@@ -771,7 +837,12 @@ mod tests {
                 data[t * 16 + p] = t as f32 + if p % 4 < 2 { 0.0 } else { 0.5 };
             }
         }
-        let m = PixelMask { f: 9, h: 4, w: 4, data };
+        let m = PixelMask {
+            f: 9,
+            h: 4,
+            w: 4,
+            data,
+        };
         let out = downsample_mask(&m, 2, 2, 2).unwrap();
         assert_eq!(out.len(), 8);
         assert_eq!(&out[..4], &[0.0, 0.5, 0.0, 0.5]);
@@ -781,13 +852,23 @@ mod tests {
     #[test]
     fn hdr_pad_modes() {
         // 32×32 into 64×64: no resize, pad 32 = the size → replicate.
-        let f = Frames::new(1, 32, 32, (0..32 * 32 * 3).map(|i| (i % 251) as u8).collect());
+        let f = Frames::new(
+            1,
+            32,
+            32,
+            (0..32 * 32 * 3).map(|i| (i % 251) as u8).collect(),
+        );
         let x = hdr_reference_pixels(&f, 64, 64, 1).unwrap();
         let src = normalized(&f, 1);
         assert_eq!(x[63], src[31]);
         assert_eq!(x[63 * 64], src[31 * 32]);
         // 64 wide into 96: pad 32 < 64 → reflect (column 64 mirrors 62).
-        let f = Frames::new(1, 64, 64, (0..64 * 64 * 3).map(|i| (i % 253) as u8).collect());
+        let f = Frames::new(
+            1,
+            64,
+            64,
+            (0..64 * 64 * 3).map(|i| (i % 253) as u8).collect(),
+        );
         let x = hdr_reference_pixels(&f, 96, 64, 1).unwrap();
         let src = normalized(&f, 1);
         assert_eq!(x[64], src[62]);

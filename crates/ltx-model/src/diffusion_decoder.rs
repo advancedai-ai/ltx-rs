@@ -125,7 +125,12 @@ impl DiffusionDecoderConfig {
         let list = |k: &str, d: &Vec<usize>| -> Vec<usize> {
             v.get(k)
                 .and_then(|x| x.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x as usize).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_u64())
+                        .map(|x| x as usize)
+                        .collect()
+                })
                 .unwrap_or_else(|| d.clone())
         };
         let k3 = |x: &serde_json::Value| -> Option<K3> {
@@ -140,11 +145,16 @@ impl DiffusionDecoderConfig {
                 None => Ok(d.clone()),
                 Some(a) => a
                     .iter()
-                    .map(|x| k3(x).ok_or_else(|| Error::Config(format!("diffusion decoder: bad `{k}`"))))
+                    .map(|x| {
+                        k3(x).ok_or_else(|| Error::Config(format!("diffusion decoder: bad `{k}`")))
+                    })
                     .collect(),
             }
         };
-        let out_type = v.get("decoder_model_output_type").and_then(|x| x.as_str()).unwrap_or("x0");
+        let out_type = v
+            .get("decoder_model_output_type")
+            .and_then(|x| x.as_str())
+            .unwrap_or("x0");
         let cfg = Self {
             latent_channels: u("latent_channels", d.latent_channels),
             out_channels: u("out_channels", d.out_channels),
@@ -156,7 +166,8 @@ impl DiffusionDecoderConfig {
             strides: k3s("decoder_upsample_strides", &d.strides)?,
             reductions: list("decoder_upsample_channel_reductions", &d.reductions),
             stage5_kernel: match v.get("decoder_stage5_kernel") {
-                Some(x) => k3(x).ok_or_else(|| Error::Config("diffusion decoder: bad stage5 kernel".into()))?,
+                Some(x) => k3(x)
+                    .ok_or_else(|| Error::Config("diffusion decoder: bad stage5 kernel".into()))?,
                 None => d.stage5_kernel,
             },
             t_emb_dim: u("decoder_t_emb_dim", d.t_emb_dim),
@@ -164,7 +175,11 @@ impl DiffusionDecoderConfig {
             x0: match out_type {
                 "x0" => true,
                 "v" => false,
-                o => return Err(Error::Config(format!("diffusion decoder: model_output_type {o:?}"))),
+                o => {
+                    return Err(Error::Config(format!(
+                        "diffusion decoder: model_output_type {o:?}"
+                    )));
+                }
             },
             steps: u("decoder_num_inference_steps", d.steps),
             temporal_compression: u("temporal_compression_ratio", d.temporal_compression),
@@ -187,13 +202,21 @@ impl DiffusionDecoderConfig {
         }
         for i in 0..n {
             if self.stage_channels[i + 1] != self.stage_channels[i] / self.reductions[i] {
-                return bad(format!("stage_channels[{}] != stage_channels[{i}] / reduction", i + 1));
+                return bad(format!(
+                    "stage_channels[{}] != stage_channels[{i}] / reduction",
+                    i + 1
+                ));
             }
             if self.strides[i].0 > 2 {
                 return bad("temporal stride > 2".into());
             }
         }
-        if !self.head_dim.is_multiple_of(8) || self.stage_channels.iter().any(|c| !c.is_multiple_of(self.head_dim)) {
+        if !self.head_dim.is_multiple_of(8)
+            || self
+                .stage_channels
+                .iter()
+                .any(|c| !c.is_multiple_of(self.head_dim))
+        {
             return bad("channels must be multiples of head_dim, head_dim of 8".into());
         }
         if self.steps == 0 {
@@ -259,11 +282,29 @@ impl DiffusionDecoderConfig {
             for b in 0..self.stage_depths[s] {
                 block(&mut m, &format!("det_stages.{s}.{b}"), ch[s]);
             }
-            lin(&mut m, &format!("upsamples.{s}.proj"), st * sh * sw * ch[s] / self.reductions[s], ch[s], true);
+            lin(
+                &mut m,
+                &format!("upsamples.{s}.proj"),
+                st * sh * sw * ch[s] / self.reductions[s],
+                ch[s],
+                true,
+            );
         }
         let te = self.t_emb_dim;
-        lin(&mut m, "t_embedder.timestep_embedder.linear_1", te, 256, true);
-        lin(&mut m, "t_embedder.timestep_embedder.linear_2", te, te, true);
+        lin(
+            &mut m,
+            "t_embedder.timestep_embedder.linear_1",
+            te,
+            256,
+            true,
+        );
+        lin(
+            &mut m,
+            "t_embedder.timestep_embedder.linear_2",
+            te,
+            te,
+            true,
+        );
         let c5 = *ch.last().unwrap();
         let px = self.out_channels * self.patch * self.patch;
         lin(&mut m, "conv_in_x_t", c5, px, true);
@@ -301,7 +342,9 @@ pub fn rope_split(head_dim: usize) -> K3 {
 pub fn rope_tables(head_dim: usize, grid: K3) -> (Vec<f32>, Vec<f32>) {
     let (dt, dh, dw) = rope_split(head_dim);
     let inv = |dim: usize| -> Vec<f32> {
-        (0..dim / 2).map(|i| (1.0 / 10000f64.powf((2 * i) as f64 / dim as f64)) as f32).collect()
+        (0..dim / 2)
+            .map(|i| (1.0 / 10000f64.powf((2 * i) as f64 / dim as f64)) as f32)
+            .collect()
     };
     let (it, ih, iw) = (inv(dt), inv(dh), inv(dw));
     let half = head_dim / 2;
@@ -317,7 +360,11 @@ pub fn rope_tables(head_dim: usize, grid: K3) -> (Vec<f32>, Vec<f32>) {
     let rows = gt * gh * gw;
     let (mut cos, mut sin) = (vec![0f32; rows * half], vec![0f32; rows * half]);
     for r in 0..rows {
-        let pos = [(r / (gh * gw)) as f32, ((r / gw) % gh) as f32, (r % gw) as f32];
+        let pos = [
+            (r / (gh * gw)) as f32,
+            ((r / gw) % gh) as f32,
+            (r % gw) as f32,
+        ];
         for (j, &(axis, f)) in pairs.iter().enumerate() {
             let a = pos[axis] * f;
             cos[r * half + j] = a.cos();
@@ -336,7 +383,11 @@ fn patch_ref_col(j: usize, p: usize) -> usize {
 
 /// The reference channel of a head's rotate-half channel `j`.
 fn rope_ref_chan(j: usize, d: usize) -> usize {
-    if j < d / 2 { 2 * j } else { 2 * (j - d / 2) + 1 }
+    if j < d / 2 {
+        2 * j
+    } else {
+        2 * (j - d / 2) + 1
+    }
 }
 
 struct Attn<B: Backend> {
@@ -381,7 +432,11 @@ impl HostLinear {
         (0..self.rows)
             .map(|r| {
                 let w = &self.w[r * self.cols..][..self.cols];
-                (w.iter().zip(x).map(|(a, b)| *a as f64 * *b as f64).sum::<f64>() + self.b[r] as f64) as f32
+                (w.iter()
+                    .zip(x)
+                    .map(|(a, b)| *a as f64 * *b as f64)
+                    .sum::<f64>()
+                    + self.b[r] as f64) as f32
             })
             .collect()
     }
@@ -441,8 +496,14 @@ fn load_block<B: Backend>(
         }
         (wo, bo)
     };
-    let (qw, qb) = perm(&g("attn.to_q.weight", &[c, c])?, &g("attn.to_q.bias", &[c])?);
-    let (kw, kb) = perm(&g("attn.to_k.weight", &[c, c])?, &g("attn.to_k.bias", &[c])?);
+    let (qw, qb) = perm(
+        &g("attn.to_q.weight", &[c, c])?,
+        &g("attn.to_q.bias", &[c])?,
+    );
+    let (kw, kb) = perm(
+        &g("attn.to_k.weight", &[c, c])?,
+        &g("attn.to_k.bias", &[c])?,
+    );
     let (vw, vb) = (g("attn.to_v.weight", &[c, c])?, g("attn.to_v.bias", &[c])?);
     let w: Vec<f32> = [qw, kw, vw].concat();
     let b: Vec<f32> = [qb, kb, vb].concat();
@@ -464,7 +525,11 @@ fn load_block<B: Backend>(
         kernel,
     };
     let hidden = DiffusionDecoderConfig::mlp_hidden(c);
-    let ug = [g("mlp.w_up.weight", &[hidden, c])?, g("mlp.w_gate.weight", &[hidden, c])?].concat();
+    let ug = [
+        g("mlp.w_up.weight", &[hidden, c])?,
+        g("mlp.w_gate.weight", &[hidden, c])?,
+    ]
+    .concat();
     let (context, table) = if diffusion {
         (
             Some(plain(
@@ -525,10 +590,24 @@ impl<B: Backend> DiffusionDecoder<B> {
         let mut upsamples = Vec::new();
         for (s, &(st, sh, sw)) in cfg.strides.iter().enumerate() {
             let blocks = (0..cfg.stage_depths[s])
-                .map(|b| load_block(be, src, &format!("det_stages.{s}.{b}"), ch[s], d, cfg.stage_kernels[s], false))
+                .map(|b| {
+                    load_block(
+                        be,
+                        src,
+                        &format!("det_stages.{s}.{b}"),
+                        ch[s],
+                        d,
+                        cfg.stage_kernels[s],
+                        false,
+                    )
+                })
                 .collect::<Result<Vec<_>>>()?;
             stages.push(blocks);
-            upsamples.push(lin(&format!("upsamples.{s}.proj"), st * sh * sw * ch[s] / cfg.reductions[s], ch[s])?);
+            upsamples.push(lin(
+                &format!("upsamples.{s}.proj"),
+                st * sh * sw * ch[s] / cfg.reductions[s],
+                ch[s],
+            )?);
         }
         let te = cfg.t_emb_dim;
         let c5 = *ch.last().unwrap();
@@ -536,8 +615,16 @@ impl<B: Backend> DiffusionDecoder<B> {
         let px = cfg.out_channels * p * p;
         // `conv_in_x_t` columns and `conv_out` rows into `patchify`'s order.
         let xw = src.get(&format!("{P}conv_in_x_t.weight"), &[c5, px])?;
-        let xw: Vec<f32> = (0..c5 * px).map(|i| xw[(i / px) * px + patch_ref_col(i % px, p)]).collect();
-        let conv_in_x_t = plain(be, &xw, Some(&src.get(&format!("{P}conv_in_x_t.bias"), &[c5])?), c5, px);
+        let xw: Vec<f32> = (0..c5 * px)
+            .map(|i| xw[(i / px) * px + patch_ref_col(i % px, p)])
+            .collect();
+        let conv_in_x_t = plain(
+            be,
+            &xw,
+            Some(&src.get(&format!("{P}conv_in_x_t.bias"), &[c5])?),
+            c5,
+            px,
+        );
         let ow = src.get(&format!("{P}conv_out.weight"), &[px, c5])?;
         let ob = src.get(&format!("{P}conv_out.bias"), &[px])?;
         let mut w2 = vec![0f32; px * c5];
@@ -548,7 +635,17 @@ impl<B: Backend> DiffusionDecoder<B> {
             b2[j] = ob[r];
         }
         let diff_blocks = (0..cfg.stage_depths[cfg.strides.len()])
-            .map(|b| load_block(be, src, &format!("diff_blocks.{b}"), c5, d, cfg.stage5_kernel, true))
+            .map(|b| {
+                load_block(
+                    be,
+                    src,
+                    &format!("diff_blocks.{b}"),
+                    c5,
+                    d,
+                    cfg.stage5_kernel,
+                    true,
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
         let lc = cfg.latent_channels;
         Ok(Self {
@@ -592,9 +689,39 @@ impl<B: Backend> DiffusionDecoder<B> {
         let d = self.cfg.head_dim;
         let heads = c / d;
         at.qkv.apply(be, &s.n, 0, rows, &s.qkv, 0, None);
-        let rope = || Rope { cos: &s.cos, sin: &s.sin, rot: d };
-        be.head_split(&s.qkv, rows, 3 * c, 0, heads, d, Some(HeadNorm { w: Some(&at.norm_q), eps: EPS }), Some(rope()), &s.q);
-        be.head_split(&s.qkv, rows, 3 * c, c, heads, d, Some(HeadNorm { w: Some(&at.norm_k), eps: EPS }), Some(rope()), &s.k);
+        let rope = || Rope {
+            cos: &s.cos,
+            sin: &s.sin,
+            rot: d,
+        };
+        be.head_split(
+            &s.qkv,
+            rows,
+            3 * c,
+            0,
+            heads,
+            d,
+            Some(HeadNorm {
+                w: Some(&at.norm_q),
+                eps: EPS,
+            }),
+            Some(rope()),
+            &s.q,
+        );
+        be.head_split(
+            &s.qkv,
+            rows,
+            3 * c,
+            c,
+            heads,
+            d,
+            Some(HeadNorm {
+                w: Some(&at.norm_k),
+                eps: EPS,
+            }),
+            Some(rope()),
+            &s.k,
+        );
         be.head_split(&s.qkv, rows, 3 * c, 2 * c, heads, d, None, None, &s.v);
         be.neighborhood_attention(&s.q, &s.k, &s.v, heads, grid, at.kernel, d, &s.n);
         at.out.apply(be, &s.n, 0, rows, &s.a, 0, None);
@@ -617,7 +744,10 @@ impl<B: Backend> DiffusionDecoder<B> {
     pub fn context(&self, be: &B, z: &Vol<B>) -> Result<(B::Buf, K3)> {
         let cfg = &self.cfg;
         if z.c != cfg.latent_channels {
-            return Err(Error::Config(format!("diffusion decoder: {} latent channels, want {}", z.c, cfg.latent_channels)));
+            return Err(Error::Config(format!(
+                "diffusion decoder: {} latent channels, want {}",
+                z.c, cfg.latent_channels
+            )));
         }
         let grids = cfg.grids(z.t, z.h, z.w);
         let lc = z.c;
@@ -627,7 +757,13 @@ impl<B: Backend> DiffusionDecoder<B> {
         let tok = be.alloc((z.t + pad) * plane * lc);
         be.patchify(&z.buf, lc, z.t, z.h, z.w, (1, 1, 1), &tok, 0);
         for i in 0..pad {
-            be.copy(&tok, (z.t - 1) * plane * lc, &tok, (z.t + i) * plane * lc, plane * lc);
+            be.copy(
+                &tok,
+                (z.t - 1) * plane * lc,
+                &tok,
+                (z.t + i) * plane * lc,
+                plane * lc,
+            );
         }
         let mut grid = grids[0];
         let mut rows = grid.0 * grid.1 * grid.2;
@@ -640,7 +776,17 @@ impl<B: Backend> DiffusionDecoder<B> {
             for b in blocks {
                 be.rms_norm(&h, rows, c, Some(&b.norm1), Modulation::None, EPS, &s.n);
                 self.attention(be, &b.attn, &s, rows, c, grid);
-                be.residual_rms_norm(&h, &s.a, rows, c, Gate::None, Some(&b.norm2), Modulation::None, EPS, &s.n);
+                be.residual_rms_norm(
+                    &h,
+                    &s.a,
+                    rows,
+                    c,
+                    Gate::None,
+                    Some(&b.norm2),
+                    Modulation::None,
+                    EPS,
+                    &s.n,
+                );
                 self.mlp(be, b, &s, rows);
                 be.gate_residual(&h, &s.a, rows, c, Gate::None);
             }
@@ -653,7 +799,18 @@ impl<B: Backend> DiffusionDecoder<B> {
             self.upsamples[si].apply(be, &h, 0, rows, &y, 0, None);
             drop(h);
             let vol = be.alloc(rows * wide);
-            be.unpatchify(&y, 0, wide, 0, wide, grid.0, grid.1, grid.2, (1, 1, 1), &vol);
+            be.unpatchify(
+                &y,
+                0,
+                wide,
+                0,
+                wide,
+                grid.0,
+                grid.1,
+                grid.2,
+                (1, 1, 1),
+                &vol,
+            );
             drop(y);
             let full = (grid.0 * st, grid.1 * sh, grid.2 * sw);
             let skip = usize::from(st == 2);
@@ -683,7 +840,9 @@ impl<B: Backend> DiffusionDecoder<B> {
     /// timestep `t` (slots: scale / shift of the attention, then the MLP).
     fn modulation(&self, t: f32) -> Vec<Vec<f32>> {
         let c = *self.cfg.stage_channels.last().unwrap();
-        let mut e = self.t_lin1.apply(&timestep_sinusoid(self.cfg.timestep_scale * t));
+        let mut e = self
+            .t_lin1
+            .apply(&timestep_sinusoid(self.cfg.timestep_scale * t));
         silu(&mut e);
         let mut e = self.t_lin2.apply(&e);
         silu(&mut e);
@@ -718,18 +877,53 @@ impl<B: Backend> DiffusionDecoder<B> {
         for (b, table) in self.diff_blocks.iter().zip(self.modulation(t)) {
             let table = be.upload_table(&table);
             let m = |scale, shift| Modulation::Table {
-                m: ModTable { table: &table, idx: &idx, slots: 4 },
+                m: ModTable {
+                    table: &table,
+                    idx: &idx,
+                    slots: 4,
+                },
                 scale,
                 shift,
             };
-            b.context.as_ref().unwrap().apply(be, ctx, 0, rows, &s.a, 0, None);
-            be.residual_rms_norm(&h, &s.a, rows, c, Gate::None, Some(&b.norm1), m(0, 1), EPS, &s.n);
+            b.context
+                .as_ref()
+                .unwrap()
+                .apply(be, ctx, 0, rows, &s.a, 0, None);
+            be.residual_rms_norm(
+                &h,
+                &s.a,
+                rows,
+                c,
+                Gate::None,
+                Some(&b.norm1),
+                m(0, 1),
+                EPS,
+                &s.n,
+            );
             self.attention(be, &b.attn, &s, rows, c, grid);
-            be.residual_rms_norm(&h, &s.a, rows, c, Gate::None, Some(&b.norm2), m(2, 3), EPS, &s.n);
+            be.residual_rms_norm(
+                &h,
+                &s.a,
+                rows,
+                c,
+                Gate::None,
+                Some(&b.norm2),
+                m(2, 3),
+                EPS,
+                &s.n,
+            );
             self.mlp(be, b, &s, rows);
             be.gate_residual(&h, &s.a, rows, c, Gate::None);
         }
-        be.rms_norm(&h, rows, c, Some(&self.norm_out), Modulation::None, EPS, &s.n);
+        be.rms_norm(
+            &h,
+            rows,
+            c,
+            Some(&self.norm_out),
+            Modulation::None,
+            EPS,
+            &s.n,
+        );
         self.conv_out.apply(be, &s.n, 0, rows, &xp, 0, None);
         let out = be.alloc(cfg.out_channels * pf * ph * pw);
         be.unpatchify(&xp, 0, px, 0, cfg.out_channels, pf, ph, pw, (1, p, p), &out);
@@ -743,7 +937,13 @@ impl<B: Backend> DiffusionDecoder<B> {
         let cfg = &self.cfg;
         let p = cfg.patch;
         let (pf, ph, pw) = (grid.0, grid.1 * p, grid.2 * p);
-        let vol = |buf| Vol { buf, c: cfg.out_channels, t: pf, h: ph, w: pw };
+        let vol = |buf| Vol {
+            buf,
+            c: cfg.out_channels,
+            t: pf,
+            h: ph,
+            w: pw,
+        };
         let ts: Vec<f32> = if steps == 1 {
             vec![1.0]
         } else {
@@ -751,7 +951,13 @@ impl<B: Backend> DiffusionDecoder<B> {
             let (a, b) = (1.0f32, 1.0 / steps as f32);
             let step = (b - a) / (steps - 1) as f32;
             (0..steps)
-                .map(|i| if i < steps / 2 { a + step * i as f32 } else { b - step * (steps - 1 - i) as f32 })
+                .map(|i| {
+                    if i < steps / 2 {
+                        a + step * i as f32
+                    } else {
+                        b - step * (steps - 1 - i) as f32
+                    }
+                })
                 .collect()
         };
         if steps == 1 && cfg.x0 {
@@ -774,10 +980,18 @@ impl<B: Backend> DiffusionDecoder<B> {
     /// `decode` (untiled): a denormalised latent → pixels `[3, F, H, W]`.
     /// `noise` is `[3, F, H, W]` of [`DiffusionDecoderConfig::pixel_dims`];
     /// `steps` `None` takes the config's.
-    pub fn decode(&self, be: &B, z: &Vol<B>, noise: &[f32], steps: Option<usize>) -> Result<Vol<B>> {
+    pub fn decode(
+        &self,
+        be: &B,
+        z: &Vol<B>,
+        noise: &[f32],
+        steps: Option<usize>,
+    ) -> Result<Vol<B>> {
         let (f, h, w) = self.cfg.pixel_dims(z.t, z.h, z.w);
         if noise.len() != self.cfg.out_channels * f * h * w {
-            return Err(Error::Config("diffusion decoder: noise has the wrong size".into()));
+            return Err(Error::Config(
+                "diffusion decoder: noise has the wrong size".into(),
+            ));
         }
         let (ctx, grid) = self.context(be, z)?;
         Ok(self.denoise(be, &ctx, grid, noise, steps.unwrap_or(self.cfg.steps)))

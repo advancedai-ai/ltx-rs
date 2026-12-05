@@ -26,7 +26,9 @@ fn fixture() -> SafetensorsDir {
 fn ints(src: &SafetensorsDir, k: &str) -> Vec<i64> {
     let (dt, _, b) = src.raw(k).unwrap();
     assert_eq!(dt, safetensors::Dtype::I64, "{k}");
-    b.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect()
+    b.chunks_exact(8)
+        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .collect()
 }
 
 fn img(src: &SafetensorsDir, k: &str) -> Rgb8 {
@@ -78,7 +80,11 @@ fn bicubic_resizes_match_pil_and_torchvision() {
     assert_eq!(cases, 16);
     for name in ["a", "b"] {
         let got = image::prepare_enhance_image(&img(&src, &format!("resize.{name}")), 50);
-        assert_eq!(diff(&got, &img(&src, &format!("prep.{name}"))).0, 0, "prep.{name}");
+        assert_eq!(
+            diff(&got, &img(&src, &format!("prep.{name}"))).0,
+            0,
+            "prep.{name}"
+        );
     }
 }
 
@@ -87,7 +93,8 @@ fn processor_sizes_and_patches_match() {
     let src = fixture();
     let s = ints(&src, "sizes");
     for c in s.chunks(4) {
-        let got = image::aspect_ratio_preserving_size(c[0] as usize, c[1] as usize, 16, 280 * 9, 3).unwrap();
+        let got = image::aspect_ratio_preserving_size(c[0] as usize, c[1] as usize, 16, 280 * 9, 3)
+            .unwrap();
         assert_eq!(got, (c[2] as usize, c[3] as usize), "{c:?}");
     }
     let p = ImageProcessor {
@@ -98,10 +105,16 @@ fn processor_sizes_and_patches_match() {
     let r = p.resize(&img(&src, "vision.image")).unwrap();
     assert_eq!(diff(&r, &img(&src, "vision.resized")), (0, 0));
     let patches = p.patchify(&r);
-    let want = src.get("vision.pixel_values", &[patches.len(), 48]).unwrap();
+    let want = src
+        .get("vision.pixel_values", &[patches.len(), 48])
+        .unwrap();
     assert_eq!(patches.pixels, want);
     let pos = ints(&src, "vision.positions");
-    let got: Vec<i64> = patches.positions.iter().flat_map(|&(x, y)| [x as i64, y as i64]).collect();
+    let got: Vec<i64> = patches
+        .positions
+        .iter()
+        .flat_map(|&(x, y)| [x as i64, y as i64])
+        .collect();
     assert_eq!(got, pos);
     assert_eq!(p.soft_tokens(&patches), 60);
 }
@@ -147,9 +160,18 @@ fn greedy_generation_from_an_image_matches_transformers() {
     .process(&img(&src, "vision.image"))
     .unwrap();
     let feats = tower.forward(&be, &p).unwrap();
-    let ids: Vec<u32> = ints(&src, "gen.input_ids").iter().map(|&v| v as u32).collect();
-    let pads = ints(&src, "gen.attention_mask").iter().take_while(|&&m| m == 0).count();
-    let want: Vec<u32> = ints(&src, "gen.generated").iter().map(|&v| v as u32).collect();
+    let ids: Vec<u32> = ints(&src, "gen.input_ids")
+        .iter()
+        .map(|&v| v as u32)
+        .collect();
+    let pads = ints(&src, "gen.attention_mask")
+        .iter()
+        .take_while(|&&m| m == 0)
+        .count();
+    let want: Vec<u32> = ints(&src, "gen.generated")
+        .iter()
+        .map(|&v| v as u32)
+        .collect();
     let logits = src.get("gen.logits", &[want.len(), vocab]).unwrap();
     let (e, ple) = enhance::multimodal_embeds(&dec, &ids[pads..], 297, &feats.embedded).unwrap();
     let g = GenerationConfig {
@@ -157,18 +179,40 @@ fn greedy_generation_from_an_image_matches_transformers() {
         eos: vec![],
         ..GenerationConfig::ltx25()
     };
-    let (got, steps) = enhance::generate_logits(&be, &dec, &ids, pads, Some((&e, &ple)), &g, true, &mut |_| {}).unwrap();
-    let worst = steps
-        .iter()
-        .enumerate()
-        .fold(0f32, |m, (i, s)| m.max(rel(s, &logits[i * vocab..][..vocab])));
-    eprintln!("image + text ({} tokens): logits rel {worst:.2e}, ids {got:?}", ids.len() - pads);
+    let (got, steps) = enhance::generate_logits(
+        &be,
+        &dec,
+        &ids,
+        pads,
+        Some((&e, &ple)),
+        &g,
+        true,
+        &mut |_| {},
+    )
+    .unwrap();
+    let worst = steps.iter().enumerate().fold(0f32, |m, (i, s)| {
+        m.max(rel(s, &logits[i * vocab..][..vocab]))
+    });
+    eprintln!(
+        "image + text ({} tokens): logits rel {worst:.2e}, ids {got:?}",
+        ids.len() - pads
+    );
     assert_eq!(got, want);
     assert!(worst <= 2e-3, "logits rel {worst}");
     // The image matters: text-only placeholders give other logits.
     let zeros = vec![0f32; feats.embedded.len()];
     let (e0, _) = enhance::multimodal_embeds(&dec, &ids[pads..], 297, &zeros).unwrap();
-    let (_, s0) = enhance::generate_logits(&be, &dec, &ids, pads, Some((&e0, &ple)), &g, true, &mut |_| {}).unwrap();
+    let (_, s0) = enhance::generate_logits(
+        &be,
+        &dec,
+        &ids,
+        pads,
+        Some((&e0, &ple)),
+        &g,
+        true,
+        &mut |_| {},
+    )
+    .unwrap();
     assert!(rel(&s0[0], &logits[..vocab]) > 1e-2);
 }
 
@@ -177,21 +221,39 @@ fn greedy_generation_from_an_image_matches_transformers() {
 /// embed_vision keys of the shard headers (Range requests).
 #[test]
 fn vision_manifest_matches_the_released_checkpoint() {
-    let cfg: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir().join("enhancer_e2b_config.json")).unwrap()).unwrap();
+    let cfg: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir().join("enhancer_e2b_config.json")).unwrap(),
+    )
+    .unwrap();
     let vc = VisionConfig::from_json(&cfg).unwrap();
     assert_eq!(vc, VisionConfig::ltx25_enhancer());
-    assert_eq!(ImageProcessor::from_json(&serde_json::json!({})).unwrap(), ImageProcessor::gemma4());
-    let shapes: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir().join("enhancer_e2b_vision_shapes.json")).unwrap()).unwrap();
+    assert_eq!(
+        ImageProcessor::from_json(&serde_json::json!({})).unwrap(),
+        ImageProcessor::gemma4()
+    );
+    let shapes: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir().join("enhancer_e2b_vision_shapes.json")).unwrap(),
+    )
+    .unwrap();
     let shapes = shapes.as_object().unwrap();
     let m = vision::manifest(&vc);
     for (k, s) in &m {
-        let got = shapes.get(k).unwrap_or_else(|| panic!("{k} is not in the checkpoint"));
-        let got: Vec<usize> = got["shape"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
+        let got = shapes
+            .get(k)
+            .unwrap_or_else(|| panic!("{k} is not in the checkpoint"));
+        let got: Vec<usize> = got["shape"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as usize)
+            .collect();
         assert_eq!(&got, s, "{k}");
     }
-    assert_eq!(m.len(), shapes.len(), "checkpoint vision keys the manifest does not list");
+    assert_eq!(
+        m.len(),
+        shapes.len(),
+        "checkpoint vision keys the manifest does not list"
+    );
 }
 
 /// The real processor's I2V ids for an 832×480 frame (896×516 after
@@ -199,15 +261,23 @@ fn vision_manifest_matches_the_released_checkpoint() {
 /// tokens). Needs the real tokenizer (`LTX_TOKENIZER`, skipped when absent).
 #[test]
 fn i2v_tokens_match_the_processor() {
-    let s: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir().join("enhancer_vision_strings.json")).unwrap()).unwrap();
+    let s: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir().join("enhancer_vision_strings.json")).unwrap(),
+    )
+    .unwrap();
     let frame = Rgb8 {
         width: 832,
         height: 480,
         data: vec![128; 832 * 480 * 3],
     };
     let prepared = image::prepare_enhance_image(&frame, enhance::ENHANCE_IMAGE_LONG_SIDE);
-    assert_eq!([prepared.width as u64, prepared.height as u64], [s["prepared"][0].as_u64().unwrap(), s["prepared"][1].as_u64().unwrap()]);
+    assert_eq!(
+        [prepared.width as u64, prepared.height as u64],
+        [
+            s["prepared"][0].as_u64().unwrap(),
+            s["prepared"][1].as_u64().unwrap()
+        ]
+    );
     let patches = ImageProcessor::gemma4().process(&prepared).unwrap();
     assert_eq!(patches.len() as u64, s["pixel_rows"].as_u64().unwrap());
     let p = std::env::var_os("LTX_TOKENIZER")
@@ -225,8 +295,18 @@ fn i2v_tokens_match_the_processor() {
     );
     let text = enhance::expand_image_token(&text, ImageProcessor::gemma4().soft_tokens(&patches));
     let (ids, pads) = enhance::pad_to_alignment(&tok.encode_raw(&text).unwrap(), 0, 8);
-    let want: Vec<u32> = s["input_ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+    let want: Vec<u32> = s["input_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as u32)
+        .collect();
     assert_eq!(ids, want);
-    let mask: Vec<u64> = s["attention_mask"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    let mask: Vec<u64> = s["attention_mask"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
     assert_eq!(mask.iter().take_while(|&&m| m == 0).count(), pads);
 }

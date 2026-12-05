@@ -4,10 +4,10 @@
 
 pub mod decoder;
 pub mod enhance;
-pub mod image;
-pub mod vision;
 pub mod gemma;
+pub mod image;
 pub mod tokenizer;
+pub mod vision;
 
 use ltx_core::{Result, backend::Backend};
 use ltx_model::connectors::{Connectors, TextContext};

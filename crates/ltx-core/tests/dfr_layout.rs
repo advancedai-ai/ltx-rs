@@ -8,8 +8,12 @@ use ltx_core::dfr::*;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dfr_layout.json");
-    serde_json::from_str(&std::fs::read_to_string(&p).expect("run scripts/reference/fixtures_dfr_layout.py")).unwrap()
+    let p =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dfr_layout.json");
+    serde_json::from_str(
+        &std::fs::read_to_string(&p).expect("run scripts/reference/fixtures_dfr_layout.py"),
+    )
+    .unwrap()
 }
 
 fn u(v: &Value) -> usize {
@@ -19,13 +23,19 @@ fn us(v: &Value) -> Vec<usize> {
     v.as_array().unwrap().iter().map(u).collect()
 }
 fn fs(v: &Value) -> Vec<f32> {
-    v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap() as f32).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap() as f32)
+        .collect()
 }
 fn is_err(v: &Value) -> bool {
     v.as_str() == Some("error")
 }
 fn ivs(v: &[Interval]) -> Vec<Vec<usize>> {
-    v.iter().map(|i| vec![i.start, i.end, i.left_ramp, i.right_ramp]).collect()
+    v.iter()
+        .map(|i| vec![i.start, i.end, i.left_ramp, i.right_ramp])
+        .collect()
 }
 fn want_ivs(v: &Value) -> Vec<Vec<usize>> {
     v.as_array().unwrap().iter().map(us).collect()
@@ -44,13 +54,23 @@ fn canvas() {
     for c in cases {
         let (n, tcr) = (u(&c["num_frames"]), u(&c["tcr"]));
         if !c["segment_choice"].is_null() {
-            assert_eq!(choose_segment_length(n - 1, tcr), u(&c["segment_choice"]), "segment {n} {tcr}");
+            assert_eq!(
+                choose_segment_length(n - 1, tcr),
+                u(&c["segment_choice"]),
+                "segment {n} {tcr}"
+            );
         }
         match resolve_canvas(n, tcr) {
             Err(_) => assert!(is_err(&c["result"]), "resolve_canvas({n}, {tcr}) failed"),
             Ok(r) => {
-                let w = c["result"].as_array().unwrap_or_else(|| panic!("resolve_canvas({n}, {tcr}) should fail"));
-                assert_eq!((r.frames, r.segment, r.positions), (u(&w[0]), u(&w[1]), us(&w[2])), "{n} {tcr}");
+                let w = c["result"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("resolve_canvas({n}, {tcr}) should fail"));
+                assert_eq!(
+                    (r.frames, r.segment, r.positions),
+                    (u(&w[0]), u(&w[1]), us(&w[2])),
+                    "{n} {tcr}"
+                );
             }
         }
     }
@@ -61,7 +81,12 @@ fn canvas() {
 fn seams_and_counts() {
     let f = fixture();
     for c in f["seams"].as_array().unwrap() {
-        let r = split_canvas_at_seams(&us(&c["seams"]), u(&c["num_tiles"]), u(&c["overlap"]), u(&c["dim"]));
+        let r = split_canvas_at_seams(
+            &us(&c["seams"]),
+            u(&c["num_tiles"]),
+            u(&c["overlap"]),
+            u(&c["dim"]),
+        );
         match r {
             Err(_) => assert!(is_err(&c["result"]), "{c}"),
             Ok(v) => assert_eq!(ivs(&v), want_ivs(&c["result"]), "{c}"),
@@ -88,7 +113,10 @@ fn temporal_tiles() {
                 assert_eq!(tiles.len(), w.len());
                 for (t, w) in tiles.iter().zip(w) {
                     assert_eq!(ivs(&[t.interval])[0], us(&w["interval"]));
-                    assert_eq!((t.pixel_start, t.pixel_end), (u(&w["pixel_start"]), u(&w["pixel_end"])));
+                    assert_eq!(
+                        (t.pixel_start, t.pixel_end),
+                        (u(&w["pixel_start"]), u(&w["pixel_end"]))
+                    );
                     assert_eq!(t.anchors, us(&w["anchors"]));
                     assert_eq!(t.slots, us(&w["slots"]));
                 }
@@ -106,7 +134,11 @@ fn masks() {
         exact(&format!("trapezoid {c:.40}"), &m, &fs(&c["mask"]));
     }
     for c in f["rectangle"].as_array().unwrap() {
-        exact("rectangle", &rectangular_mask_1d(u(&c["length"]), u(&c["left"])), &fs(&c["mask"]));
+        exact(
+            "rectangle",
+            &rectangular_mask_1d(u(&c["length"]), u(&c["left"])),
+            &fs(&c["mask"]),
+        );
     }
 }
 
@@ -155,7 +187,11 @@ fn token_plans() {
                     exact("weights", &p.weights, &fs(&w["weights"]));
                     exact("coords", &p.coords, &fs(&w["coords"]));
                 }
-                eprintln!("plan {lf}x{lh}x{lw}: {} tiles, {} tokens", plan.len(), coords.len() / 6);
+                eprintln!(
+                    "plan {lf}x{lh}x{lw}: {} tiles, {} tokens",
+                    plan.len(),
+                    coords.len() / 6
+                );
             }
         }
     }
@@ -178,7 +214,10 @@ fn audio_windows() {
         );
         assert_eq!(n, u(&c["frames"]));
         let want = fs(&c["window"]);
-        let e = w.iter().zip(&want).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+        let e = w
+            .iter()
+            .zip(&want)
+            .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
         assert!(e < 1e-5, "audio window off by {e}");
     }
 }
@@ -190,6 +229,10 @@ fn pillow_lanczos() {
         let src: Vec<u8> = us(&c["src"]).into_iter().map(|v| v as u8).collect();
         let out = pil_lanczos_rgb8(&src, u(&c["w"]), u(&c["h"]), u(&c["ow"]), u(&c["oh"]));
         let want: Vec<u8> = us(&c["out"]).into_iter().map(|v| v as u8).collect();
-        assert_eq!(out, want, "{}x{} -> {}x{}", c["w"], c["h"], c["ow"], c["oh"]);
+        assert_eq!(
+            out, want,
+            "{}x{} -> {}x{}",
+            c["w"], c["h"], c["ow"], c["oh"]
+        );
     }
 }

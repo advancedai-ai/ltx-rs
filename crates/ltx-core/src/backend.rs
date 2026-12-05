@@ -937,7 +937,14 @@ pub trait Backend {
 
     /// In place on `x` `[rows, heads·head_dim]`: `x[r, h·head_dim + c] *=
     /// 2·σ(logits[r·heads + h])` (LTX's gated attention, per head).
-    fn head_gate(&self, x: &Self::Buf, rows: usize, heads: usize, head_dim: usize, logits: &Self::Buf);
+    fn head_gate(
+        &self,
+        x: &Self::Buf,
+        rows: usize,
+        heads: usize,
+        head_dim: usize,
+        logits: &Self::Buf,
+    );
 
     // ---- ltx vae ----
     /// Per-location normalisation over the channel axis of `[c, t, hw]`

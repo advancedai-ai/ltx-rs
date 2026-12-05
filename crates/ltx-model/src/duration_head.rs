@@ -88,7 +88,10 @@ impl DurationHeadConfig {
         m.push(("video_modality_emb".into(), vec![h]));
         lin(&mut m, "audio_input_proj", h, self.audio_dim);
         m.push(("audio_modality_emb".into(), vec![h]));
-        m.push(("attention_pooler.query_tokens".into(), vec![self.queries, h]));
+        m.push((
+            "attention_pooler.query_tokens".into(),
+            vec![self.queries, h],
+        ));
         for p in ["to_q", "to_k", "to_v", "to_out"] {
             lin(&mut m, &format!("attention_pooler.{p}"), h, h);
         }
@@ -164,7 +167,9 @@ impl<B: Backend> DurationHead<B> {
         let (nv, na) = (video.map_or(0, |v| v.1), audio.map_or(0, |a| a.1));
         let n = nv + na;
         if n == 0 {
-            return Err(Error::Msg("duration head needs video and / or audio tokens".into()));
+            return Err(Error::Msg(
+                "duration head needs video and / or audio tokens".into(),
+            ));
         }
         let (h, nq) = (c.hidden, c.queries);
         let hd = h / c.heads;
@@ -189,7 +194,16 @@ impl<B: Backend> DurationHead<B> {
         self.out.apply(be, &att, 0, nq, &pooled, 0, None);
         // `flatten(1)`: the `[queries, hidden]` rows are one row of the MLP.
         let m = be.alloc(c.mlp_hidden);
-        be.linear(&pooled, 0, 1, &self.mlp_hidden.w, self.mlp_hidden.b.as_ref(), Act::GeluTanh, &m, 0);
+        be.linear(
+            &pooled,
+            0,
+            1,
+            &self.mlp_hidden.w,
+            self.mlp_hidden.b.as_ref(),
+            Act::GeluTanh,
+            &m,
+            0,
+        );
         let y = be.alloc(1);
         self.mlp_out.apply(be, &m, 0, 1, &y, 0, None);
         let log_s = be.download(&y)[0];
@@ -197,14 +211,28 @@ impl<B: Backend> DurationHead<B> {
     }
 
     /// Predicted seconds (`forward`).
-    pub fn seconds(&self, be: &B, video: Option<(&B::Buf, usize)>, audio: Option<(&B::Buf, usize)>) -> Result<f32> {
+    pub fn seconds(
+        &self,
+        be: &B,
+        video: Option<(&B::Buf, usize)>,
+        audio: Option<(&B::Buf, usize)>,
+    ) -> Result<f32> {
         Ok(self.forward_pooled(be, video, audio)?.1)
     }
 
     /// `predict_num_frames` on a prompt's connector outputs (both streams,
     /// every row, as the pipelines pass them).
-    pub fn predict_frames(&self, be: &B, ctx: &TextContext<B>, bounds: &DurationBounds) -> Result<Snapped> {
-        let s = self.seconds(be, Some((&ctx.video, ctx.seq_len)), Some((&ctx.audio, ctx.seq_len)))?;
+    pub fn predict_frames(
+        &self,
+        be: &B,
+        ctx: &TextContext<B>,
+        bounds: &DurationBounds,
+    ) -> Result<Snapped> {
+        let s = self.seconds(
+            be,
+            Some((&ctx.video, ctx.seq_len)),
+            Some((&ctx.audio, ctx.seq_len)),
+        )?;
         Ok(snap_frames(s as f64, bounds))
     }
 }

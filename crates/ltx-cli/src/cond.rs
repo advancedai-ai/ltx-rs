@@ -5,7 +5,9 @@
 
 use crate::media::{self, Image};
 use anyhow::{Context, Result, bail};
-use ltx_core::{Backend, chain::Frames, plan::Geometry, weights::SafetensorsDir, weights::Synthetic};
+use ltx_core::{
+    Backend, chain::Frames, plan::Geometry, weights::SafetensorsDir, weights::Synthetic,
+};
 use ltx_model::{
     audio_mel,
     audio_vae::{AudioEncoder, AudioVaeConfig},
@@ -40,9 +42,17 @@ fn pipe(args: &[&str], input: Vec<u8>) -> Result<Vec<u8>> {
     let mut stdin = child.stdin.take().expect("piped stdin");
     let writer = std::thread::spawn(move || stdin.write_all(&input));
     let mut out = Vec::new();
-    child.stdout.take().expect("piped stdout").read_to_end(&mut out)?;
+    child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .read_to_end(&mut out)?;
     let mut err = String::new();
-    child.stderr.take().expect("piped stderr").read_to_string(&mut err)?;
+    child
+        .stderr
+        .take()
+        .expect("piped stderr")
+        .read_to_string(&mut err)?;
     let status = child.wait()?;
     let _ = writer.join();
     if !status.success() {
@@ -74,7 +84,11 @@ pub fn recompress(img: &Image, crf: u32) -> Result<Image> {
     }
     let (w, h) = (img.width / 2 * 2, img.height / 2 * 2);
     if w == 0 || h == 0 {
-        bail!("a {}x{} image is too small to re-compress", img.width, img.height);
+        bail!(
+            "a {}x{} image is too small to re-compress",
+            img.width,
+            img.height
+        );
     }
     let mut rgb = Vec::with_capacity(w * h * 3);
     for y in 0..h {
@@ -84,19 +98,47 @@ pub fn recompress(img: &Image, crf: u32) -> Result<Image> {
     let crf_s = crf.to_string();
     let h264 = pipe(
         &[
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &size, "-r", "1", "-i", "-",
-            "-vf", "scale=flags=bilinear,format=yuv420p",
-            "-thread_type", "slice",
-            "-c:v", "libx264", "-crf", &crf_s, "-preset", "veryfast",
-            "-f", "h264", "-",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            &size,
+            "-r",
+            "1",
+            "-i",
+            "-",
+            "-vf",
+            "scale=flags=bilinear,format=yuv420p",
+            "-thread_type",
+            "slice",
+            "-c:v",
+            "libx264",
+            "-crf",
+            &crf_s,
+            "-preset",
+            "veryfast",
+            "-f",
+            "h264",
+            "-",
         ],
         rgb,
     )?;
     let out = pipe(
         &[
-            "-f", "h264", "-i", "-", "-frames:v", "1",
-            "-vf", "scale=flags=bilinear",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            "-f",
+            "h264",
+            "-i",
+            "-",
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=flags=bilinear",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
         ],
         h264,
     )?;
@@ -130,31 +172,53 @@ pub fn condition_frames(imgs: &[Image], crf: u32) -> Result<Frames> {
 /// tiny config on synthetic weights), normalised and packed, then cut to the
 /// clip's `audio_frames` (the encoder is causal along time, so the cut
 /// drops only the tail).
-pub fn audio_latents<B: Backend>(be: &B, path: &Path, g: &Geometry, model_dir: Option<&Path>, synthetic: bool) -> Result<AudioLatents> {
+pub fn audio_latents<B: Backend>(
+    be: &B,
+    path: &Path,
+    g: &Geometry,
+    model_dir: Option<&Path>,
+    synthetic: bool,
+) -> Result<AudioLatents> {
     let data = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
     let rate = wav_rate(&data).with_context(|| format!("{}", path.display()))?;
     // At its own rate: the identity in `decode_wav`'s resampler.
     let [l, r] = media::decode_wav(&data, rate).with_context(|| format!("{}", path.display()))?;
     let (cfg, enc) = if synthetic {
         let cfg = AudioVaeConfig::tiny();
-        (cfg.clone(), AudioEncoder::load(be, cfg, &Synthetic { seed: 7 })?)
+        (
+            cfg.clone(),
+            AudioEncoder::load(be, cfg, &Synthetic { seed: 7 })?,
+        )
     } else {
-        let dir = model_dir.context("--cond-audio needs --model-dir (audio_vae/) or --synthetic")?.join("audio_vae");
+        let dir = model_dir
+            .context("--cond-audio needs --model-dir (audio_vae/) or --synthetic")?
+            .join("audio_vae");
         let src = SafetensorsDir::open(&dir).with_context(|| format!("open {}", dir.display()))?;
         let cfg = AudioVaeConfig::ltx25();
         (cfg.clone(), AudioEncoder::load(be, cfg, &src)?)
     };
-    let latent_s = (cfg.mel_hop_length * ltx_model::audio_vae::LATENT_DOWNSAMPLE) as f64 / cfg.sample_rate as f64;
+    let latent_s = (cfg.mel_hop_length * ltx_model::audio_vae::LATENT_DOWNSAMPLE) as f64
+        / cfg.sample_rate as f64;
     let n = ((g.duration_s() + latent_s) * rate as f64).ceil() as usize;
     let fit = |mut c: Vec<f32>| {
         c.resize(n, 0.0);
         c
     };
-    let (mel, t) = audio_mel::waveform_to_mel(&[fit(l), fit(r)], rate, cfg.sample_rate, cfg.mel_hop_length, cfg.mel_bins);
+    let (mel, t) = audio_mel::waveform_to_mel(
+        &[fit(l), fit(r)],
+        rate,
+        cfg.sample_rate,
+        cfg.mel_hop_length,
+        cfg.mel_bins,
+    );
     let (z, frames) = enc.encode(be, &be.upload(&mel), t)?;
     let want = g.audio_frames();
     if frames < want {
-        bail!("{} audio latent frames from {} mel frames, the clip needs {want}", frames, t);
+        bail!(
+            "{} audio latent frames from {} mel frames, the clip needs {want}",
+            frames,
+            t
+        );
     }
     let mut packed = enc.pack_normalize(&z, frames);
     packed.truncate(want * cfg.packed_dim());
@@ -163,7 +227,10 @@ pub fn audio_latents<B: Backend>(be: &B, path: &Path, g: &Geometry, model_dir: O
         path.display(),
         n as f64 / rate as f64
     );
-    Ok(AudioLatents { packed, frames: want })
+    Ok(AudioLatents {
+        packed,
+        frames: want,
+    })
 }
 
 /// The sample rate in a WAV's `fmt ` chunk.
@@ -187,7 +254,12 @@ mod tests {
     use super::*;
 
     fn have_ffmpeg() -> bool {
-        Command::new(ffmpeg()).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        Command::new(ffmpeg())
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
     }
 
     /// The re-compressed frame against PyAV's (`apply_image_conditioning_crf`
@@ -198,16 +270,27 @@ mod tests {
             eprintln!("SKIP: no ffmpeg on PATH (LTX_FFMPEG)");
             return;
         }
-        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crf_tiny.safetensors");
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/crf_tiny.safetensors");
         let src = SafetensorsDir::open(&p).expect("run scripts/reference/fixtures_crf.py");
         use ltx_core::weights::WeightSource;
         let s = src.shape("input").unwrap();
-        let px: Vec<u8> = src.get("input", &s).unwrap().iter().map(|&v| v as u8).collect();
+        let px: Vec<u8> = src
+            .get("input", &s)
+            .unwrap()
+            .iter()
+            .map(|&v| v as u8)
+            .collect();
         let img = Image::new(s[1], s[0], px);
         for crf in [18u32, 33] {
             let name = format!("crf{crf}");
             let ws = src.shape(&name).unwrap();
-            let want: Vec<u8> = src.get(&name, &ws).unwrap().iter().map(|&v| v as u8).collect();
+            let want: Vec<u8> = src
+                .get(&name, &ws)
+                .unwrap()
+                .iter()
+                .map(|&v| v as u8)
+                .collect();
             let got = recompress(&img, crf).unwrap();
             assert_eq!((got.height, got.width), (ws[0], ws[1]), "even crop");
             let (mut worst, mut se) = (0i32, 0f64);
@@ -217,7 +300,11 @@ mod tests {
                 se += (d * d) as f64;
             }
             let mse = se / want.len() as f64;
-            let psnr = if mse == 0.0 { f64::INFINITY } else { 10.0 * (255f64 * 255.0 / mse).log10() };
+            let psnr = if mse == 0.0 {
+                f64::INFINITY
+            } else {
+                10.0 * (255f64 * 255.0 / mse).log10()
+            };
             eprintln!("CRF {crf}: max {worst} level(s) off PyAV, PSNR {psnr:.1} dB");
             // Byte-identical when the slice counts agree (same core count as
             // the fixture's machine); else a different, equally valid encode.
@@ -239,7 +326,10 @@ mod tests {
         let g = Geometry::new(64, 64, 17, 24.0).unwrap();
         let a = audio_latents(&ltx_cpu::Cpu, &wav, &g, None, true).unwrap();
         assert_eq!(a.frames, g.audio_frames());
-        assert_eq!(a.packed.len(), a.frames * AudioVaeConfig::tiny().packed_dim());
+        assert_eq!(
+            a.packed.len(),
+            a.frames * AudioVaeConfig::tiny().packed_dim()
+        );
         assert!(a.packed.iter().all(|v| v.is_finite()));
         std::fs::remove_dir_all(&dir).ok();
     }

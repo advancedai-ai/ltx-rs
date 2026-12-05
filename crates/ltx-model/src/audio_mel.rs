@@ -55,7 +55,11 @@ pub fn resample(x: &[f32], from: usize, to: usize) -> Vec<f32> {
     let len = x.len();
     let padded_len = len + 2 * width + orig;
     let at = |i: usize| -> f32 {
-        if i < width || i >= width + len { 0.0 } else { x[i - width] }
+        if i < width || i >= width + len {
+            0.0
+        } else {
+            x[i - width]
+        }
     };
     let frames = (padded_len - taps) / orig + 1;
     let target = (new as u128 * len as u128).div_ceil(orig as u128) as usize;
@@ -168,7 +172,11 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
 pub fn log_mel(x: &[f32], rate: usize, hop: usize, n_mels: usize) -> Vec<f32> {
     let n = N_FFT;
     let pad = n / 2;
-    assert!(x.len() > pad, "a waveform of {} samples is too short for the STFT", x.len());
+    assert!(
+        x.len() > pad,
+        "a waveform of {} samples is too short for the STFT",
+        x.len()
+    );
     let len = x.len();
     // Reflect: x[−i] = x[i], x[len − 1 + i] = x[len − 1 − i].
     let at = |i: isize| -> f64 {
@@ -181,7 +189,9 @@ pub fn log_mel(x: &[f32], rate: usize, hop: usize, n_mels: usize) -> Vec<f32> {
         };
         x[j as usize] as f64
     };
-    let window: Vec<f64> = (0..n).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / n as f64).cos()).collect();
+    let window: Vec<f64> = (0..n)
+        .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / n as f64).cos())
+        .collect();
     let n_freqs = n / 2 + 1;
     let fb = mel_filterbank(n_freqs, rate, n_mels);
     let frames = len / hop + 1;
@@ -213,7 +223,13 @@ pub fn log_mel(x: &[f32], rate: usize, hop: usize, n_mels: usize) -> Vec<f32> {
 /// beyond 2 the first two) at `rate` → stereo log-mel `[2, frames, n_mels]`
 /// at `vae_rate` (padded with zeros to `⌈N_FFT·rate / vae_rate⌉` samples
 /// before resampling and to `N_FFT` after, as there), and `frames`.
-pub fn waveform_to_mel(channels: &[Vec<f32>], rate: usize, vae_rate: usize, hop: usize, n_mels: usize) -> (Vec<f32>, usize) {
+pub fn waveform_to_mel(
+    channels: &[Vec<f32>],
+    rate: usize,
+    vae_rate: usize,
+    hop: usize,
+    n_mels: usize,
+) -> (Vec<f32>, usize) {
     assert!(!channels.is_empty(), "no audio channels");
     let stereo = [&channels[0], &channels[channels.len().min(2) - 1]];
     let min_in = (N_FFT as u128 * rate as u128).div_ceil(vae_rate as u128) as usize;

@@ -74,7 +74,9 @@ State and invariants only; the reasoning is in `docs/design.md`.
   references, scene embeddings, frozen audio and LogC3 linear output.
   LoRAs (LTX original-format or Diffusers PEFT keys) merge into the DiT and
   the connectors at load (`ltx_core::lora::Merged`; an unused LoRA module
-  is an error). CLI `ltx ic --reference V[:S] --lora F[:S]`, `ltx hdr`.
+  is an error). CLI `ltx ic --reference V[:S] --lora F[:S]`, `ltx hdr` (canvas
+  defaults to the reference's size, floored to 32 / 8k + 1: the adapter
+  runs at the source resolution), `ltx generate --lora F[:S]`.
 - Conditioning inputs (`Request.extras`, `parity_pipeline_cond.rs`):
   `motion_speed` (RoPE time at `fps / motion_speed` for the grid and the
   keyframes; audio length at playback fps), `noise_scale` (default σ₀),
@@ -129,8 +131,15 @@ State and invariants only; the reasoning is in `docs/design.md`.
   tree `ltx25-ic-lora-upscaler`), `--cond-audio` (with a ladder below σ = 1:
   `--noise-scale 0.5` under σ₀ = 1 washes the video out, as in diffusers),
   the Ingredients IC-LoRA (wants a reference sheet; a scene reference is
-  copied; not compared with diffusers at full size). Not yet run on real
-  weights: HDR and the Slow-Motion LoRA (gated repos, HTTP 403), `ltx decode --dump`, the upsampler's other modes.
+  copied; not compared with diffusers at full size), and
+  (`docs/runs/2026-12-05-runpod-pro6000-hdr-slowmo`) `ltx hdr` (R2
+  `ltx25-ic-lora-hdr`; follows the source frame for frame, linear peak 55;
+  not compared with diffusers at full size; the card's seam keyframes are
+  `ltx_pipelines`', not diffusers', and are not ported) and the
+  Slow-Motion-Control LoRA (`generate --lora F[:S] --motion-speed 0.2`, R2
+  `ltx25-lora-slowmo`; holds the subject with sharp slow motion where the
+  same speed without it drifts and ghosts). Not yet run on real weights:
+  `ltx decode --dump`, the upsampler's other modes.
 - New ops beyond h3-rs's: `head_split_rope_heads`, `head_gate` (DiT),
   `channel_norm`, `space_to_depth3d`, `depth_to_space3d` (VAE),
   `pixel_norm`, `stft_magnitude`, `log_clamp` (audio), `add_act`

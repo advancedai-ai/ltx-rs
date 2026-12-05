@@ -39,7 +39,9 @@ impl Schedule {
         if sigmas.is_empty() {
             return Err(Error::Config("empty sigma schedule".into()));
         }
-        if sigmas.windows(2).any(|w| w[1] >= w[0]) || sigmas.iter().any(|s| !(0.0..=1.0).contains(s)) {
+        if sigmas.windows(2).any(|w| w[1] >= w[0])
+            || sigmas.iter().any(|s| !(0.0..=1.0).contains(s))
+        {
             return Err(Error::Config(format!(
                 "sigmas must decrease within [0, 1]: {sigmas:?}"
             )));
@@ -72,7 +74,9 @@ impl Schedule {
     pub fn full(n: usize, tokens: usize) -> Result<Self> {
         if n < 2 {
             // One step stretches 0 / 0 (diffusers returns NaN).
-            return Err(Error::Config("the full model's shifted schedule needs at least 2 steps".into()));
+            return Err(Error::Config(
+                "the full model's shifted schedule needs at least 2 steps".into(),
+            ));
         }
         Self::shifted(&linspace_sigmas(n), &FULL_SHIFT, tokens)
     }
@@ -87,7 +91,9 @@ impl Schedule {
         let e = mu.exp() as f32;
         let mut s: Vec<f32> = sigmas.iter().map(|&t| e / (e + (1.0 / t - 1.0))).collect();
         if let Some(term) = cfg.shift_terminal {
-            let last = 1.0 - *s.last().ok_or_else(|| Error::Config("empty sigma schedule".into()))?;
+            let last = 1.0
+                - *s.last()
+                    .ok_or_else(|| Error::Config("empty sigma schedule".into()))?;
             let scale = last / (1.0 - term as f64) as f32;
             for v in &mut s {
                 *v = 1.0 - (1.0 - *v) / scale;
@@ -120,7 +126,13 @@ pub fn linspace_sigmas(n: usize) -> Vec<f32> {
     }
     let step = (stop - start) / (n - 1) as f64;
     (0..n)
-        .map(|i| if i == n - 1 { stop as f32 } else { (i as f64 * step + start) as f32 })
+        .map(|i| {
+            if i == n - 1 {
+                stop as f32
+            } else {
+                (i as f64 * step + start) as f32
+            }
+        })
         .collect()
 }
 
@@ -138,7 +150,13 @@ pub struct ShiftConfig {
 impl ShiftConfig {
     /// `calculate_shift(tokens, base_seq_len, max_seq_len, base_shift, max_shift)`.
     pub fn mu(&self, tokens: usize) -> f64 {
-        calculate_shift(tokens, self.base_seq_len, self.max_seq_len, self.base_shift, self.max_shift)
+        calculate_shift(
+            tokens,
+            self.base_seq_len,
+            self.max_seq_len,
+            self.base_shift,
+            self.max_shift,
+        )
     }
 }
 
@@ -209,7 +227,10 @@ mod tests {
     #[test]
     fn linear_matches_numpy_linspace() {
         // np.linspace(1.0, 1/4, 4) = [1.0, 0.75, 0.5, 0.25]
-        assert_eq!(Schedule::linear(4).unwrap().sigmas, vec![1.0, 0.75, 0.5, 0.25, 0.0]);
+        assert_eq!(
+            Schedule::linear(4).unwrap().sigmas,
+            vec![1.0, 0.75, 0.5, 0.25, 0.0]
+        );
         assert_eq!(Schedule::linear(1).unwrap().sigmas, vec![1.0, 0.0]);
     }
 

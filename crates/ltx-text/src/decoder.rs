@@ -124,12 +124,17 @@ impl DecoderConfig {
         if bo("enable_moe_block") {
             return Err(bad("MoE blocks are not ported".into()));
         }
-        if v.get("use_bidirectional_attention").is_some_and(|x| !x.is_null()) {
+        if v.get("use_bidirectional_attention")
+            .is_some_and(|x| !x.is_null())
+        {
             return Err(bad("bidirectional attention is not ported".into()));
         }
         let n = need("num_hidden_layers")?;
         let types: Vec<bool> = match v.get("layer_types").and_then(|x| x.as_array()) {
-            Some(a) => a.iter().map(|t| t.as_str() == Some("full_attention")).collect(),
+            Some(a) => a
+                .iter()
+                .map(|t| t.as_str() == Some("full_attention"))
+                .collect(),
             None => (0..n).map(|i| (i + 1) % 6 == 0).collect(),
         };
         if types.len() != n {
@@ -139,7 +144,11 @@ impl DecoderConfig {
         let kv = u("num_key_value_heads").unwrap_or(4);
         let k_eq_v = bo("attention_k_eq_v");
         let global_hd = u("global_head_dim").unwrap_or(512);
-        let global_kv = if k_eq_v { u("num_global_key_value_heads").unwrap_or(kv) } else { kv };
+        let global_kv = if k_eq_v {
+            u("num_global_key_value_heads").unwrap_or(kv)
+        } else {
+            kv
+        };
         let mut layers: Vec<LayerSpec> = types
             .iter()
             .map(|&full| LayerSpec {
@@ -153,7 +162,11 @@ impl DecoderConfig {
             for (l, spec) in layers.iter_mut().enumerate() {
                 spec.head_dim = if spec.full { head_dim } else { spec.head_dim };
                 spec.kv_heads = kv;
-                let ty = if spec.full { "full_attention" } else { "sliding_attention" };
+                let ty = if spec.full {
+                    "full_attention"
+                } else {
+                    "sliding_attention"
+                };
                 for (k, o) in p {
                     let hit = k.parse::<usize>().ok() == Some(l) || k == ty;
                     if !hit {
@@ -170,14 +183,20 @@ impl DecoderConfig {
         }
         let rope = v.get("rope_parameters");
         let theta = |ty: &str, d: f64| {
-            rope.and_then(|r| r.get(ty)).and_then(|r| r.get("rope_theta")).and_then(|x| x.as_f64()).unwrap_or(d)
+            rope.and_then(|r| r.get(ty))
+                .and_then(|r| r.get("rope_theta"))
+                .and_then(|x| x.as_f64())
+                .unwrap_or(d)
         };
         let partial = rope
             .and_then(|r| r.get("full_attention"))
             .and_then(|r| r.get("partial_rotary_factor"))
             .and_then(|x| x.as_f64())
             .unwrap_or(0.25);
-        if let Some(t) = rope.and_then(|r| r.get("full_attention")).and_then(|r| r.get("rope_type")).and_then(|x| x.as_str())
+        if let Some(t) = rope
+            .and_then(|r| r.get("full_attention"))
+            .and_then(|r| r.get("rope_type"))
+            .and_then(|x| x.as_str())
             && t != "proportional"
         {
             return Err(bad(format!("full-attention rope_type {t} is not ported")));
@@ -200,7 +219,10 @@ impl DecoderConfig {
             kv_shared: u("num_kv_shared_layers").unwrap_or(0),
             double_wide_mlp: bo("use_double_wide_mlp"),
             k_eq_v,
-            softcap: v.get("final_logit_softcapping").and_then(|x| x.as_f64()).map(|x| x as f32),
+            softcap: v
+                .get("final_logit_softcapping")
+                .and_then(|x| x.as_f64())
+                .map(|x| x as f32),
         };
         cfg.kv_source(n.saturating_sub(1))?;
         Ok(cfg)
@@ -228,11 +250,20 @@ impl DecoderConfig {
         (0..self.first_shared())
             .rev()
             .find(|&i| self.layers[i].full == full)
-            .ok_or_else(|| Error::Config(format!("Gemma 4 decoder: shared layer {l} has no producer of its kind")))
+            .ok_or_else(|| {
+                Error::Config(format!(
+                    "Gemma 4 decoder: shared layer {l} has no producer of its kind"
+                ))
+            })
     }
 
     pub fn intermediate(&self, l: usize) -> usize {
-        self.intermediate * if self.double_wide_mlp && self.is_shared(l) { 2 } else { 1 }
+        self.intermediate
+            * if self.double_wide_mlp && self.is_shared(l) {
+                2
+            } else {
+                1
+            }
     }
 
     /// `(has k_proj, has v_proj)`.
@@ -256,9 +287,18 @@ pub fn manifest(cfg: &DecoderConfig) -> Manifest {
         (format!("{LM}.norm.weight"), vec![h]),
     ];
     if cfg.ple > 0 {
-        m.push((format!("{LM}.embed_tokens_per_layer.weight"), vec![cfg.ple_vocab, nl * cfg.ple]));
-        m.push((format!("{LM}.per_layer_model_projection.weight"), vec![nl * cfg.ple, h]));
-        m.push((format!("{LM}.per_layer_projection_norm.weight"), vec![cfg.ple]));
+        m.push((
+            format!("{LM}.embed_tokens_per_layer.weight"),
+            vec![cfg.ple_vocab, nl * cfg.ple],
+        ));
+        m.push((
+            format!("{LM}.per_layer_model_projection.weight"),
+            vec![nl * cfg.ple, h],
+        ));
+        m.push((
+            format!("{LM}.per_layer_projection_norm.weight"),
+            vec![cfg.ple],
+        ));
     }
     for l in 0..nl {
         let p = format!("{LM}.layers.{l}");
@@ -273,16 +313,28 @@ pub fn manifest(cfg: &DecoderConfig) -> Manifest {
         ] {
             m.push((format!("{p}.{n}.weight"), vec![h]));
         }
-        m.push((format!("{p}.self_attn.q_proj.weight"), vec![cfg.heads * s.head_dim, h]));
+        m.push((
+            format!("{p}.self_attn.q_proj.weight"),
+            vec![cfg.heads * s.head_dim, h],
+        ));
         m.push((format!("{p}.self_attn.q_norm.weight"), vec![s.head_dim]));
         if hk {
-            m.push((format!("{p}.self_attn.k_proj.weight"), vec![s.kv_heads * s.head_dim, h]));
+            m.push((
+                format!("{p}.self_attn.k_proj.weight"),
+                vec![s.kv_heads * s.head_dim, h],
+            ));
             m.push((format!("{p}.self_attn.k_norm.weight"), vec![s.head_dim]));
         }
         if hv {
-            m.push((format!("{p}.self_attn.v_proj.weight"), vec![s.kv_heads * s.head_dim, h]));
+            m.push((
+                format!("{p}.self_attn.v_proj.weight"),
+                vec![s.kv_heads * s.head_dim, h],
+            ));
         }
-        m.push((format!("{p}.self_attn.o_proj.weight"), vec![h, cfg.heads * s.head_dim]));
+        m.push((
+            format!("{p}.self_attn.o_proj.weight"),
+            vec![h, cfg.heads * s.head_dim],
+        ));
         let i = cfg.intermediate(l);
         m.push((format!("{p}.mlp.gate_proj.weight"), vec![i, h]));
         m.push((format!("{p}.mlp.up_proj.weight"), vec![i, h]));
@@ -321,7 +373,9 @@ impl Table {
     fn mapped(dir: &Arc<SafetensorsDir>, name: &str, rows: usize, cols: usize) -> Result<Self> {
         let (dt, shape, bytes) = dir.raw(name)?;
         if shape != [rows, cols] {
-            return Err(Error::Weights(format!("`{name}` is {shape:?}, expected [{rows}, {cols}]")));
+            return Err(Error::Weights(format!(
+                "`{name}` is {shape:?}, expected [{rows}, {cols}]"
+            )));
         }
         Ok(Table::Mapped {
             _dir: dir.clone(),
@@ -335,7 +389,9 @@ impl Table {
     fn row(&self, r: usize, cols: usize, scale: f32, out: &mut Vec<f32>) -> Result<()> {
         match self {
             Table::F32(t) => out.extend(t[r * cols..][..cols].iter().map(|v| v * scale)),
-            Table::Mapped { ptr, len, dtype, .. } => {
+            Table::Mapped {
+                ptr, len, dtype, ..
+            } => {
                 // SAFETY: see `Table`.
                 let bytes = unsafe { std::slice::from_raw_parts(*ptr, *len) };
                 let es = match dtype {
@@ -345,12 +401,15 @@ impl Table {
                 };
                 let b = &bytes[r * cols * es..][..cols * es];
                 if *dtype == safetensors::Dtype::BF16 {
-                    out.extend(
-                        b.chunks_exact(2)
-                            .map(|c| f32::from_bits((u16::from_le_bytes([c[0], c[1]]) as u32) << 16) * scale),
-                    );
+                    out.extend(b.chunks_exact(2).map(|c| {
+                        f32::from_bits((u16::from_le_bytes([c[0], c[1]]) as u32) << 16) * scale
+                    }));
                 } else {
-                    out.extend(bytes_to_f32(*dtype, b, "embedding row")?.iter().map(|v| v * scale));
+                    out.extend(
+                        bytes_to_f32(*dtype, b, "embedding row")?
+                            .iter()
+                            .map(|v| v * scale),
+                    );
                 }
             }
         }
@@ -358,17 +417,28 @@ impl Table {
     }
 
     fn is_bf16(&self) -> bool {
-        matches!(self, Table::Mapped { dtype: safetensors::Dtype::BF16, .. })
+        matches!(
+            self,
+            Table::Mapped {
+                dtype: safetensors::Dtype::BF16,
+                ..
+            }
+        )
     }
 
     /// The whole table as a device weight (the tied `lm_head`).
     fn weight<B: Backend>(&self, be: &B, rows: usize, cols: usize) -> Result<B::Weight> {
         Ok(match self {
             Table::F32(t) => be.weight(t, rows, cols),
-            Table::Mapped { ptr, len, dtype, .. } => {
+            Table::Mapped {
+                ptr, len, dtype, ..
+            } => {
                 let bytes = unsafe { std::slice::from_raw_parts(*ptr, *len) };
                 if *dtype == safetensors::Dtype::BF16 {
-                    let bits: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                    let bits: Vec<u16> = bytes
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect();
                     be.weight_bf16(&bits, rows, cols)
                 } else {
                     be.weight(&bytes_to_f32(*dtype, bytes, "lm_head")?, rows, cols)
@@ -399,7 +469,14 @@ struct Layer<B: Backend> {
 }
 
 impl<B: Backend> Layer<B> {
-    fn load(be: &B, src: &dyn WeightSource, shapes: &Shapes, cfg: &DecoderConfig, l: usize, quant: WeightQuant) -> Result<Self> {
+    fn load(
+        be: &B,
+        src: &dyn WeightSource,
+        shapes: &Shapes,
+        cfg: &DecoderConfig,
+        l: usize,
+        quant: WeightQuant,
+    ) -> Result<Self> {
         let p = format!("{LM}.layers.{l}");
         let s = cfg.layers[l];
         let (hk, hv) = cfg.kv_proj(l);
@@ -419,8 +496,11 @@ impl<B: Backend> Layer<B> {
         }
         let lin = |keys: &[&str]| linear::load(be, src, shapes, keys, false, quant, &[]);
         let sq = (s.head_dim as f32).sqrt();
-        let q_norm: Vec<f32> =
-            src.get(&format!("{p}.self_attn.q_norm.weight"), &[s.head_dim])?.iter().map(|w| w * sq).collect();
+        let q_norm: Vec<f32> = src
+            .get(&format!("{p}.self_attn.q_norm.weight"), &[s.head_dim])?
+            .iter()
+            .map(|w| w * sq)
+            .collect();
         let ple = cfg.ple > 0;
         Ok(Self {
             in_ln: v("input_layernorm", h)?,
@@ -430,13 +510,29 @@ impl<B: Backend> Layer<B> {
             qkv: lin(&keys)?,
             o: lin(&[&format!("{p}.self_attn.o_proj")])?,
             q_norm: be.upload(&q_norm),
-            k_norm: if hk { Some(v("self_attn.k_norm", s.head_dim)?) } else { None },
+            k_norm: if hk {
+                Some(v("self_attn.k_norm", s.head_dim)?)
+            } else {
+                None
+            },
             gate: lin(&[&format!("{p}.mlp.gate_proj")])?,
             up: lin(&[&format!("{p}.mlp.up_proj")])?,
             down: lin(&[&format!("{p}.mlp.down_proj")])?,
-            ple_gate: if ple { Some(lin(&[&format!("{p}.per_layer_input_gate")])?) } else { None },
-            ple_proj: if ple { Some(lin(&[&format!("{p}.per_layer_projection")])?) } else { None },
-            ple_ln: if ple { Some(v("post_per_layer_input_norm", h)?) } else { None },
+            ple_gate: if ple {
+                Some(lin(&[&format!("{p}.per_layer_input_gate")])?)
+            } else {
+                None
+            },
+            ple_proj: if ple {
+                Some(lin(&[&format!("{p}.per_layer_projection")])?)
+            } else {
+                None
+            },
+            ple_ln: if ple {
+                Some(v("post_per_layer_input_norm", h)?)
+            } else {
+                None
+            },
             scalar: src.get(&format!("{p}.layer_scalar"), &[1])?[0],
         })
     }
@@ -484,8 +580,18 @@ impl<B: Backend> Decoder<B> {
     }
 
     /// From any source (tables read as f32).
-    pub fn load(be: &B, src: &dyn WeightSource, cfg: DecoderConfig, quant: WeightQuant) -> Result<Self> {
-        let embed = Table::from_source(src, &format!("{LM}.embed_tokens.weight"), cfg.vocab, cfg.hidden)?;
+    pub fn load(
+        be: &B,
+        src: &dyn WeightSource,
+        cfg: DecoderConfig,
+        quant: WeightQuant,
+    ) -> Result<Self> {
+        let embed = Table::from_source(
+            src,
+            &format!("{LM}.embed_tokens.weight"),
+            cfg.vocab,
+            cfg.hidden,
+        )?;
         let ple = if cfg.ple > 0 {
             Some(Table::from_source(
                 src,
@@ -502,9 +608,19 @@ impl<B: Backend> Decoder<B> {
     /// From the checkpoint's `prompt_enhancer/` shards: both embedding
     /// tables stay in the map (bf16; the PLE table is 4.7 GB) and are read
     /// a row per token.
-    pub fn open(be: &B, dir: SafetensorsDir, cfg: DecoderConfig, quant: WeightQuant) -> Result<Self> {
+    pub fn open(
+        be: &B,
+        dir: SafetensorsDir,
+        cfg: DecoderConfig,
+        quant: WeightQuant,
+    ) -> Result<Self> {
         let dir = Arc::new(dir);
-        let embed = Table::mapped(&dir, &format!("{LM}.embed_tokens.weight"), cfg.vocab, cfg.hidden)?;
+        let embed = Table::mapped(
+            &dir,
+            &format!("{LM}.embed_tokens.weight"),
+            cfg.vocab,
+            cfg.hidden,
+        )?;
         let ple = if cfg.ple > 0 {
             Some(Table::mapped(
                 &dir,
@@ -529,12 +645,19 @@ impl<B: Backend> Decoder<B> {
         let shapes = Self::check(src, &cfg)?;
         let scale = (cfg.hidden as f32).sqrt();
         // transformers multiplies by the scale cast to the table's dtype.
-        let embed_scale = if embed.is_bf16() { bf16_round(scale) } else { scale };
+        let embed_scale = if embed.is_bf16() {
+            bf16_round(scale)
+        } else {
+            scale
+        };
         let (ple_model_proj, ple_norm) = if cfg.ple > 0 {
             let rows = cfg.n_layers() * cfg.ple;
             let s = (cfg.hidden as f32).powf(-0.5);
             let w: Vec<f32> = src
-                .get(&format!("{LM}.per_layer_model_projection.weight"), &[rows, cfg.hidden])?
+                .get(
+                    &format!("{LM}.per_layer_model_projection.weight"),
+                    &[rows, cfg.hidden],
+                )?
                 .iter()
                 .map(|x| x * s)
                 .collect();
@@ -546,7 +669,12 @@ impl<B: Backend> Decoder<B> {
                     cols: cfg.hidden,
                     lora: None,
                 }),
-                Some(linear::vector(be, src, &format!("{LM}.per_layer_projection_norm.weight"), cfg.ple)?),
+                Some(linear::vector(
+                    be,
+                    src,
+                    &format!("{LM}.per_layer_projection_norm.weight"),
+                    cfg.ple,
+                )?),
             )
         } else {
             (None, None)
@@ -575,7 +703,12 @@ impl<B: Backend> Decoder<B> {
             k.push(own.then(|| be.alloc(s.kv_heads * capacity * s.head_dim)));
             v.push(own.then(|| be.alloc(s.kv_heads * capacity * s.head_dim)));
         }
-        KvCache { k, v, capacity, len: 0 }
+        KvCache {
+            k,
+            v,
+            capacity,
+            len: 0,
+        }
     }
 
     /// Scaled embedding rows of `ids`, `[n, hidden]` (host).
@@ -583,9 +716,13 @@ impl<B: Backend> Decoder<B> {
         let mut out = Vec::with_capacity(ids.len() * self.cfg.hidden);
         for &id in ids {
             if id as usize >= self.cfg.vocab {
-                return Err(Error::Msg(format!("token id {id} ≥ vocab {}", self.cfg.vocab)));
+                return Err(Error::Msg(format!(
+                    "token id {id} ≥ vocab {}",
+                    self.cfg.vocab
+                )));
             }
-            self.embed.row(id as usize, self.cfg.hidden, self.embed_scale, &mut out)?;
+            self.embed
+                .row(id as usize, self.cfg.hidden, self.embed_scale, &mut out)?;
         }
         Ok(out)
     }
@@ -600,12 +737,21 @@ impl<B: Backend> Decoder<B> {
     /// [`Decoder::forward`] from given input embeddings `[n, hidden]` (host;
     /// multimodal soft tokens in place of their placeholders) with
     /// `ple_ids` for the per-layer table (placeholders as `<pad>`).
-    pub fn forward_embeds(&self, be: &B, cache: &mut KvCache<B>, embeds: &[f32], ple_ids: &[u32]) -> Result<Vec<f32>> {
+    pub fn forward_embeds(
+        &self,
+        be: &B,
+        cache: &mut KvCache<B>,
+        embeds: &[f32],
+        ple_ids: &[u32],
+    ) -> Result<Vec<f32>> {
         let cfg = &self.cfg;
         let n = ple_ids.len();
         let hdim = cfg.hidden;
         if n == 0 || embeds.len() != n * hdim {
-            return Err(Error::Msg(format!("decoder: {} embedding values for {n} tokens", embeds.len())));
+            return Err(Error::Msg(format!(
+                "decoder: {} embedding values for {n} tokens",
+                embeds.len()
+            )));
         }
         let p0 = cache.len;
         if p0 + n > cache.capacity {
@@ -620,17 +766,32 @@ impl<B: Backend> Decoder<B> {
         let h = be.upload(embeds);
 
         // Per-layer inputs, [L, n, P].
-        let pli = if let (Some(table), Some(proj), Some(norm)) = (&self.ple_table, &self.ple_model_proj, &self.ple_norm) {
+        let pli = if let (Some(table), Some(proj), Some(norm)) =
+            (&self.ple_table, &self.ple_model_proj, &self.ple_norm)
+        {
             let (pd, pw) = (cfg.ple, nl * cfg.ple);
             let t = be.alloc(n * pw);
             proj.apply(be, &h, 0, n, &t, 0, None);
             let out = be.alloc(n * pw);
-            be.head_split(&t, n, pw, 0, nl, pd, Some(HeadNorm { w: Some(norm), eps }), None, &out);
+            be.head_split(
+                &t,
+                n,
+                pw,
+                0,
+                nl,
+                pd,
+                Some(HeadNorm { w: Some(norm), eps }),
+                None,
+                &out,
+            );
             let mut rows = Vec::with_capacity(n * pw);
             let ps = (pd as f32).sqrt();
             for &id in ple_ids {
                 if id as usize >= cfg.ple_vocab {
-                    return Err(Error::Msg(format!("token id {id} ≥ per-layer vocab {}", cfg.ple_vocab)));
+                    return Err(Error::Msg(format!(
+                        "token id {id} ≥ per-layer vocab {}",
+                        cfg.ple_vocab
+                    )));
                 }
                 table.row(id as usize, pw, ps, &mut rows)?;
             }
@@ -650,16 +811,29 @@ impl<B: Backend> Decoder<B> {
         };
 
         // RoPE tables for the n positions (and the last one alone).
-        let hd_l = cfg.layers.iter().find(|s| !s.full).map_or(1, |s| s.head_dim);
+        let hd_l = cfg
+            .layers
+            .iter()
+            .find(|s| !s.full)
+            .map_or(1, |s| s.head_dim);
         let hd_g = cfg.layers.iter().find(|s| s.full).map_or(1, |s| s.head_dim);
         let rot_g = (cfg.global_partial_rotary * hd_g as f64 / 2.0) as usize;
         let tables = |rows: usize, pos: usize| {
             let (lc, ls) = rope_tables(rows, pos, hd_l, cfg.local_theta, hd_l / 2);
             let (gc, gs) = rope_tables(rows, pos, hd_g, cfg.global_theta, rot_g);
-            [be.upload_table(&lc), be.upload_table(&ls), be.upload_table(&gc), be.upload_table(&gs)]
+            [
+                be.upload_table(&lc),
+                be.upload_table(&ls),
+                be.upload_table(&gc),
+                be.upload_table(&gs),
+            ]
         };
         let all = tables(n, p0);
-        let last = if n > 1 { Some(tables(1, p0 + n - 1)) } else { None };
+        let last = if n > 1 {
+            Some(tables(1, p0 + n - 1))
+        } else {
+            None
+        };
 
         let maxhd = cfg.layers.iter().map(|s| s.head_dim).max().unwrap_or(1);
         let maxkv = cfg.layers.iter().map(|s| s.kv_heads).max().unwrap_or(1);
@@ -675,10 +849,17 @@ impl<B: Backend> Decoder<B> {
         let (g, u, m) = (be.alloc(n * maxi), be.alloc(n * maxi), be.alloc(n * maxi));
         // Attention scratch: gathered keys / values, one query, one output row.
         let span = (p0 + n).min(cache.capacity);
-        let (kg, vg) = (be.alloc(maxkv * span * maxhd), be.alloc(maxkv * span * maxhd));
+        let (kg, vg) = (
+            be.alloc(maxkv * span * maxhd),
+            be.alloc(maxkv * span * maxhd),
+        );
         let q1 = be.alloc(cfg.heads * maxhd);
         let o1 = be.alloc(cfg.heads * maxhd);
-        let (pg, pl, pm) = (be.alloc(n * cfg.ple.max(1)), be.alloc(n * cfg.ple.max(1)), be.alloc(n * cfg.ple.max(1)));
+        let (pg, pl, pm) = (
+            be.alloc(n * cfg.ple.max(1)),
+            be.alloc(n * cfg.ple.max(1)),
+            be.alloc(n * cfg.ple.max(1)),
+        );
 
         let mut hcur = h;
         let mut cur = n;
@@ -696,25 +877,92 @@ impl<B: Backend> Decoder<B> {
             let lay = &self.layers[l];
             let s = cfg.layers[l];
             let (hd, kvh) = (s.head_dim, s.kv_heads);
-            let (cos, sin) = if s.full { (&tab[2], &tab[3]) } else { (&tab[0], &tab[1]) };
+            let (cos, sin) = if s.full {
+                (&tab[2], &tab[3])
+            } else {
+                (&tab[0], &tab[1])
+            };
             let width = lay.qkv.rows;
-            be.rms_norm(&hcur, cur, hdim, Some(&lay.in_ln), Modulation::None, eps, &normed);
+            be.rms_norm(
+                &hcur,
+                cur,
+                hdim,
+                Some(&lay.in_ln),
+                Modulation::None,
+                eps,
+                &normed,
+            );
             lay.qkv.apply(be, &normed, 0, cur, &qkv, 0, None);
             let rope = || Rope { cos, sin, rot: hd };
-            be.head_split(&qkv, cur, width, 0, cfg.heads, hd, Some(HeadNorm { w: Some(&lay.q_norm), eps }), Some(rope()), &qh);
+            be.head_split(
+                &qkv,
+                cur,
+                width,
+                0,
+                cfg.heads,
+                hd,
+                Some(HeadNorm {
+                    w: Some(&lay.q_norm),
+                    eps,
+                }),
+                Some(rope()),
+                &qh,
+            );
             if let Some(kn) = &lay.k_norm {
                 let kcol = cfg.heads * hd;
-                be.head_split(&qkv, cur, width, kcol, kvh, hd, Some(HeadNorm { w: Some(kn), eps }), Some(rope()), &kh);
-                let vcol = if cfg.kv_proj(l).1 { kcol + kvh * hd } else { kcol };
-                be.head_split(&qkv, cur, width, vcol, kvh, hd, Some(HeadNorm { w: None, eps }), None, &vh);
-                let (ck, cv) = (cache.k[l].as_ref().expect("own cache"), cache.v[l].as_ref().expect("own cache"));
+                be.head_split(
+                    &qkv,
+                    cur,
+                    width,
+                    kcol,
+                    kvh,
+                    hd,
+                    Some(HeadNorm { w: Some(kn), eps }),
+                    Some(rope()),
+                    &kh,
+                );
+                let vcol = if cfg.kv_proj(l).1 {
+                    kcol + kvh * hd
+                } else {
+                    kcol
+                };
+                be.head_split(
+                    &qkv,
+                    cur,
+                    width,
+                    vcol,
+                    kvh,
+                    hd,
+                    Some(HeadNorm { w: None, eps }),
+                    None,
+                    &vh,
+                );
+                let (ck, cv) = (
+                    cache.k[l].as_ref().expect("own cache"),
+                    cache.v[l].as_ref().expect("own cache"),
+                );
                 for hh in 0..kvh {
-                    be.copy(&kh, hh * cur * hd, ck, (hh * cache.capacity + row0) * hd, cur * hd);
-                    be.copy(&vh, hh * cur * hd, cv, (hh * cache.capacity + row0) * hd, cur * hd);
+                    be.copy(
+                        &kh,
+                        hh * cur * hd,
+                        ck,
+                        (hh * cache.capacity + row0) * hd,
+                        cur * hd,
+                    );
+                    be.copy(
+                        &vh,
+                        hh * cur * hd,
+                        cv,
+                        (hh * cache.capacity + row0) * hd,
+                        cur * hd,
+                    );
                 }
             }
             let src = cfg.kv_source(l)?;
-            let (ck, cv) = (cache.k[src].as_ref().expect("own cache"), cache.v[src].as_ref().expect("own cache"));
+            let (ck, cv) = (
+                cache.k[src].as_ref().expect("own cache"),
+                cache.v[src].as_ref().expect("own cache"),
+            );
             let cap = cache.capacity;
             // Keys [start, start + len) of every KV head → kg / vg.
             let gather = |start: usize, len: usize| {
@@ -736,7 +984,18 @@ impl<B: Backend> Decoder<B> {
                         }
                         gather(0, row0 + split);
                         let os = be.alloc(split * cfg.heads * hd);
-                        be.attention(&qs, &kg, &vg, cfg.heads, kvh, split, row0 + split, hd, true, &os);
+                        be.attention(
+                            &qs,
+                            &kg,
+                            &vg,
+                            cfg.heads,
+                            kvh,
+                            split,
+                            row0 + split,
+                            hd,
+                            true,
+                            &os,
+                        );
                         be.copy(&os, 0, &o, 0, split * cfg.heads * hd);
                     }
                     for r in split..cur {
@@ -755,15 +1014,43 @@ impl<B: Backend> Decoder<B> {
                 }
             }
             lay.o.apply(be, &o, 0, cur, &a, 0, None);
-            be.rms_norm(&a, cur, hdim, Some(&lay.post_attn_ln), Modulation::None, eps, &a2);
-            be.residual_rms_norm(&hcur, &a2, cur, hdim, Gate::None, Some(&lay.pre_ff_ln), Modulation::None, eps, &normed);
+            be.rms_norm(
+                &a,
+                cur,
+                hdim,
+                Some(&lay.post_attn_ln),
+                Modulation::None,
+                eps,
+                &a2,
+            );
+            be.residual_rms_norm(
+                &hcur,
+                &a2,
+                cur,
+                hdim,
+                Gate::None,
+                Some(&lay.pre_ff_ln),
+                Modulation::None,
+                eps,
+                &normed,
+            );
             let i = cfg.intermediate(l);
             be.linear(&normed, 0, cur, &lay.gate.w, None, Act::GeluTanh, &g, 0);
             lay.up.apply(be, &normed, 0, cur, &u, 0, None);
             be.channel_affine(&g, cur * i, 1, &u, None, &m);
             lay.down.apply(be, &m, 0, cur, &a, 0, None);
-            be.rms_norm(&a, cur, hdim, Some(&lay.post_ff_ln), Modulation::None, eps, &a2);
-            if let (Some(pli), Some(gate), Some(proj), Some(ln)) = (&pli, &lay.ple_gate, &lay.ple_proj, &lay.ple_ln) {
+            be.rms_norm(
+                &a,
+                cur,
+                hdim,
+                Some(&lay.post_ff_ln),
+                Modulation::None,
+                eps,
+                &a2,
+            );
+            if let (Some(pli), Some(gate), Some(proj), Some(ln)) =
+                (&pli, &lay.ple_gate, &lay.ple_proj, &lay.ple_ln)
+            {
                 be.gate_residual(&hcur, &a2, cur, hdim, Gate::None);
                 let pd = cfg.ple;
                 be.linear(&hcur, 0, cur, &gate.w, None, Act::GeluTanh, &pg, 0);

@@ -142,8 +142,17 @@ pub struct ChainStats {
 
 impl ChainStats {
     /// Mean of the steady (non-first) cycles over the video they add.
-    pub fn steady_rtf(&self, new_frames_per_clip: usize, fps: f64, generate_only: bool) -> Option<f64> {
-        let v = if generate_only { &self.generate_s } else { &self.cycle_s };
+    pub fn steady_rtf(
+        &self,
+        new_frames_per_clip: usize,
+        fps: f64,
+        generate_only: bool,
+    ) -> Option<f64> {
+        let v = if generate_only {
+            &self.generate_s
+        } else {
+            &self.cycle_s
+        };
         let later = v.get(1..).filter(|l| !l.is_empty())?;
         Some(round3(
             later.iter().sum::<f64>() / (later.len() as f64 * new_frames_per_clip as f64 / fps),
@@ -279,7 +288,11 @@ mod tests {
         }
     }
 
-    fn chain(m: &mut FakeModel, clips: usize, prompts: &mut dyn FnMut() -> String) -> (Vec<Chunk>, ChainStats) {
+    fn chain(
+        m: &mut FakeModel,
+        clips: usize,
+        prompts: &mut dyn FnMut() -> String,
+    ) -> (Vec<Chunk>, ChainStats) {
         let mut chunks = Vec::new();
         let mut stats = ChainStats::default();
         let n = Rc::new(RefCell::new(0usize));
@@ -307,7 +320,10 @@ mod tests {
         let clock = FakeClock::default();
         let mut m = model(&clock, 0.0);
         let (chunks, stats) = chain(&mut m, 3, &mut || "p".into());
-        assert_eq!(chunks.iter().map(|c| c.frames.t).collect::<Vec<_>>(), [T, T - K, T - K]);
+        assert_eq!(
+            chunks.iter().map(|c| c.frames.t).collect::<Vec<_>>(),
+            [T, T - K, T - K]
+        );
         // Clip 1's emitted frames start right after its re-generated overlap.
         assert_eq!(chunks[1].frames.frame(0)[0] as usize, (7 + K) % 200);
         assert_eq!((stats.clips, stats.frames_emitted), (3, T + 2 * (T - K)));
@@ -334,13 +350,21 @@ mod tests {
         let mut m = model(&clock, 0.0);
         let mut it = ["a", "a", "b"].into_iter();
         chain(&mut m, 3, &mut || it.next().unwrap().to_string());
-        assert_eq!(m.calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["a", "a", "b"]);
+        assert_eq!(
+            m.calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(),
+            ["a", "a", "b"]
+        );
     }
 
     /// Simulate a 24 fps playout of the emitted chunks; per-emit queue depth
     /// (s) before and after the chunk lands. `handoff_s` is time spent after
     /// generation before the chunk is queued: it belongs to the cycle.
-    fn playout(generate_s: f64, clips: usize, lead_s: f64, handoff_s: f64) -> (Vec<(f64, f64)>, ChainStats) {
+    fn playout(
+        generate_s: f64,
+        clips: usize,
+        lead_s: f64,
+        handoff_s: f64,
+    ) -> (Vec<(f64, f64)>, ChainStats) {
         let clock = FakeClock::default();
         let mut m = model(&clock, generate_s);
         let emits = Rc::new(RefCell::new(Vec::<(f64, usize)>::new()));
@@ -390,10 +414,14 @@ mod tests {
         let min = befores.iter().copied().fold(f64::MAX, f64::min);
         let peak = depths.iter().map(|d| d.1).fold(f64::MIN, f64::max);
         assert!(min > 0.0, "playback ran dry: {min:.2}s");
-        assert!(peak <= cap_s, "queue {peak:.2}s exceeds the pacer buffer {cap_s:.2}s");
+        assert!(
+            peak <= cap_s,
+            "queue {peak:.2}s exceeds the pacer buffer {cap_s:.2}s"
+        );
         assert!(stats.waited_s > 0.0);
         let tail = &befores[befores.len() - 10..];
-        let spread = tail.iter().copied().fold(f64::MIN, f64::max) - tail.iter().copied().fold(f64::MAX, f64::min);
+        let spread = tail.iter().copied().fold(f64::MIN, f64::max)
+            - tail.iter().copied().fold(f64::MAX, f64::min);
         assert!(spread < 1.0, "drifting: {spread:.2}s");
     }
 
@@ -404,9 +432,18 @@ mod tests {
         assert!(befores.iter().all(|&b| b > 0.0));
         // Once throttling engages the queue holds at the lead (a
         // generation-only estimate would leave lead − 0.8 s).
-        let tail_min = befores[befores.len() - 10..].iter().copied().fold(f64::MAX, f64::min);
+        let tail_min = befores[befores.len() - 10..]
+            .iter()
+            .copied()
+            .fold(f64::MAX, f64::min);
         assert!(tail_min > 1.9, "queue fell to {tail_min:.2}s");
-        assert_eq!((*stats.cycle_s.last().unwrap(), *stats.generate_s.last().unwrap()), (4.6, 3.8));
+        assert_eq!(
+            (
+                *stats.cycle_s.last().unwrap(),
+                *stats.generate_s.last().unwrap()
+            ),
+            (4.6, 3.8)
+        );
         assert_eq!(
             stats.steady_rtf(T - K, FPS, false),
             Some(round3(4.6 / ((T - K) as f64 / FPS)))
@@ -450,8 +487,15 @@ mod tests {
             Some(&mut st),
         )
         .unwrap();
-        assert_eq!(chunks.iter().map(|c| c.frames.t).collect::<Vec<_>>(), [T, T - K, T - K]);
-        assert!(chunks.iter().all(|c| c.audio.as_ref().unwrap().samples() == (T - K) * 2000));
+        assert_eq!(
+            chunks.iter().map(|c| c.frames.t).collect::<Vec<_>>(),
+            [T, T - K, T - K]
+        );
+        assert!(
+            chunks
+                .iter()
+                .all(|c| c.audio.as_ref().unwrap().samples() == (T - K) * 2000)
+        );
     }
 
     #[test]

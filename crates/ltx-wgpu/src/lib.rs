@@ -2649,7 +2649,9 @@ impl Backend for Wgpu {
     ) {
         assert!(rot.is_multiple_of(2) && rot <= hd);
         assert!(heads * rows * hd <= out.len && rows * heads * (rot / 2) <= cos.len);
-        let pipe = self.pipeline("head_split_rope_heads", || HEAD_SPLIT_ROPE_HEADS.to_string());
+        let pipe = self.pipeline("head_split_rope_heads", || {
+            HEAD_SPLIT_ROPE_HEADS.to_string()
+        });
         let chunk = if (src.len as u64) * 4 <= self.max_binding_bytes() {
             rows
         } else {
@@ -2839,7 +2841,10 @@ impl Backend for Wgpu {
     // ---- ltx latent upsampler ----
     fn add_act(&self, x: &GBuf, r: &GBuf, n: usize, act: Act) {
         assert!(n <= x.len && n <= r.len);
-        assert!((n as u64) * 4 <= self.max_binding_bytes(), "add_act: {n} elements exceed one binding");
+        assert!(
+            (n as u64) * 4 <= self.max_binding_bytes(),
+            "add_act: {n} elements exceed one binding"
+        );
         if n == 0 {
             return;
         }
@@ -2869,7 +2874,10 @@ impl Backend for Wgpu {
         weights: &GBuf,
         out: &GBuf,
     ) {
-        assert!(d <= 512 && d.is_multiple_of(4), "attention_grouped: head_dim {d}");
+        assert!(
+            d <= 512 && d.is_multiple_of(4),
+            "attention_grouped: head_dim {d}"
+        );
         assert!(heads.is_multiple_of(kv_heads));
         assert!(n as u32 <= MAX_DIM && heads as u32 <= MAX_DIM);
         assert!(n <= groups.len && n <= weights.len);
@@ -2887,13 +2895,21 @@ impl Backend for Wgpu {
             0,
             0,
         ];
-        self.dispatch(&pipe, &p, &[q, k, v, groups, weights, out], (n as u32, heads as u32, 1));
+        self.dispatch(
+            &pipe,
+            &p,
+            &[q, k, v, groups, weights, out],
+            (n as u32, heads as u32, 1),
+        );
     }
 
     // ---- ltx decoders ----
     fn tone_map(&self, x: &GBuf, n: usize, compression: f32) {
         assert!(n <= x.len);
-        assert!((n as u64) * 4 <= self.max_binding_bytes(), "tone_map: {n} elements exceed one binding");
+        assert!(
+            (n as u64) * 4 <= self.max_binding_bytes(),
+            "tone_map: {n} elements exceed one binding"
+        );
         if n == 0 {
             return;
         }
@@ -2923,7 +2939,10 @@ impl Backend for Wgpu {
         // forced `max_binding` (the chunked-GEMM test pass).
         let l = self.device.limits();
         let dev = (l.max_storage_buffer_binding_size as u64).min(l.max_buffer_size);
-        assert!((n as u64) * 4 <= dev, "neighborhood_attention: {n} elements exceed one binding");
+        assert!(
+            (n as u64) * 4 <= dev,
+            "neighborhood_attention: {n} elements exceed one binding"
+        );
         if n == 0 {
             return;
         }
@@ -3028,7 +3047,10 @@ impl Wgpu {
         causal: bool,
         out: &GBuf,
     ) {
-        assert!(d <= 512 && d.is_multiple_of(4), "attention supports head_dim <= 512");
+        assert!(
+            d <= 512 && d.is_multiple_of(4),
+            "attention supports head_dim <= 512"
+        );
         assert!(heads.is_multiple_of(kv_heads));
         assert!(sq as u32 <= MAX_DIM && heads as u32 <= MAX_DIM);
         if sq == 0 {

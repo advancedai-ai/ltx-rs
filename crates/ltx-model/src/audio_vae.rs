@@ -419,7 +419,12 @@ pub fn encoder_manifest(cfg: &AudioVaeConfig) -> Manifest {
         m.push((format!("{key}.weight"), vec![cout, cin, k, k]));
         m.push((format!("{key}.bias"), vec![cout]));
     };
-    conv("encoder.conv_in.conv", cfg.base_channels, cfg.output_channels, 3);
+    conv(
+        "encoder.conv_in.conv",
+        cfg.base_channels,
+        cfg.output_channels,
+        3,
+    );
     let (blocks, downs) = encoder_layout(cfg);
     for ((key, cin, cout), down) in blocks.iter().zip(&downs) {
         conv(&format!("{key}.conv1.conv"), *cout, *cin, 3);
@@ -440,7 +445,9 @@ pub fn encoder_manifest(cfg: &AudioVaeConfig) -> Manifest {
 
 /// `(key, in, out)` of every encoder ResNet block in run order, and the
 /// downsample conv `(key, channels)` that follows it, if any.
-fn encoder_layout(cfg: &AudioVaeConfig) -> (Vec<(String, usize, usize)>, Vec<Option<(String, usize)>>) {
+fn encoder_layout(
+    cfg: &AudioVaeConfig,
+) -> (Vec<(String, usize, usize)>, Vec<Option<(String, usize)>>) {
     let (mut blocks, mut downs) = (Vec::new(), Vec::new());
     let mut cin = cfg.base_channels;
     let levels = cfg.ch_mult.len();
@@ -452,7 +459,8 @@ fn encoder_layout(cfg: &AudioVaeConfig) -> (Vec<(String, usize, usize)>, Vec<Opt
             cin = cout;
         }
         if level != levels - 1 {
-            *downs.last_mut().unwrap() = Some((format!("encoder.down.{level}.downsample.conv"), cout));
+            *downs.last_mut().unwrap() =
+                Some((format!("encoder.down.{level}.downsample.conv"), cout));
         }
     }
     let top = cin;
@@ -489,7 +497,14 @@ impl<B: Backend> AudioEncoder<B> {
         let n = cfg.base_channels;
         let mean = src.get("latents_mean", &[n])?;
         let std = src.get("latents_std", &[n])?;
-        let conv_in = conv(be, src, "encoder.conv_in.conv", cfg.base_channels, cfg.output_channels, 3)?;
+        let conv_in = conv(
+            be,
+            src,
+            "encoder.conv_in.conv",
+            cfg.base_channels,
+            cfg.output_channels,
+            3,
+        )?;
         let (layout_blocks, layout_downs) = encoder_layout(&cfg);
         let mut blocks = Vec::new();
         let mut downs = Vec::new();
@@ -498,7 +513,14 @@ impl<B: Backend> AudioEncoder<B> {
                 conv1: conv(be, src, &format!("{key}.conv1.conv"), *cout, *cin, 3)?,
                 conv2: conv(be, src, &format!("{key}.conv2.conv"), *cout, *cout, 3)?,
                 nin: if cin != cout {
-                    Some(conv(be, src, &format!("{key}.nin_shortcut.conv"), *cout, *cin, 1)?)
+                    Some(conv(
+                        be,
+                        src,
+                        &format!("{key}.nin_shortcut.conv"),
+                        *cout,
+                        *cin,
+                        1,
+                    )?)
                 } else {
                     None
                 },
@@ -509,7 +531,14 @@ impl<B: Backend> AudioEncoder<B> {
             });
         }
         let top = cfg.base_channels * cfg.ch_mult[cfg.ch_mult.len() - 1];
-        let conv_out = conv(be, src, "encoder.conv_out.conv", 2 * cfg.latent_channels, top, 3)?;
+        let conv_out = conv(
+            be,
+            src,
+            "encoder.conv_out.conv",
+            2 * cfg.latent_channels,
+            top,
+            3,
+        )?;
         Ok(Self {
             cfg,
             conv_in,
@@ -591,13 +620,27 @@ impl<B: Backend> AudioEncoder<B> {
     /// `_pack_audio_latents` + `_normalize_audio_latents`: raw latents `[C,
     /// L, M]` → normalised packed rows `[L, C·M]`, what the DiT denoises.
     pub fn pack_normalize(&self, z: &[f32], frames: usize) -> Vec<f32> {
-        pack_normalize(z, frames, self.cfg.latent_channels, self.cfg.latent_mel(), &self.mean, &self.std)
+        pack_normalize(
+            z,
+            frames,
+            self.cfg.latent_channels,
+            self.cfg.latent_mel(),
+            &self.mean,
+            &self.std,
+        )
     }
 }
 
 /// `_pack_audio_latents` (`[C, L, M]` → `[L, C·M]`, feature `c·M + m`) then
 /// `(x − mean) / std` per feature, on the host.
-pub fn pack_normalize(z: &[f32], frames: usize, c: usize, m: usize, mean: &[f32], std: &[f32]) -> Vec<f32> {
+pub fn pack_normalize(
+    z: &[f32],
+    frames: usize,
+    c: usize,
+    m: usize,
+    mean: &[f32],
+    std: &[f32],
+) -> Vec<f32> {
     assert_eq!(z.len(), c * frames * m, "latents are [C, L, M]");
     let mut out = vec![0f32; frames * c * m];
     for l in 0..frames {

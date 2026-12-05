@@ -339,7 +339,9 @@ pub fn load_host(
             WeightQuant::Nvfp4 | WeightQuant::Mxfp8Fp4Ffn if cols.is_multiple_of(16) => {
                 HostWeight::Nvfp4(Nvfp4::quantize(&w, rows, cols, true))
             }
-            WeightQuant::Nvfp4 | WeightQuant::Mxfp8Fp4Ffn => HostWeight::Q8(Q8::quantize(&w, rows, cols)),
+            WeightQuant::Nvfp4 | WeightQuant::Mxfp8Fp4Ffn => {
+                HostWeight::Q8(Q8::quantize(&w, rows, cols))
+            }
             WeightQuant::Mxfp8 if cols.is_multiple_of(32) => {
                 HostWeight::Mxfp8(Mxfp8::quantize(&w, rows, cols))
             }

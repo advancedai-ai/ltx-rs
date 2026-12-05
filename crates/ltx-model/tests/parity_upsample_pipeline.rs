@@ -14,7 +14,9 @@ use ltx_model::vae::Vol;
 use std::path::PathBuf;
 
 fn open(name: &str) -> Option<SafetensorsDir> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
     if !p.is_file() {
         eprintln!("skipped: {} is absent", p.display());
         return None;
@@ -30,7 +32,10 @@ fn rel(a: &[f32], b: &[f32]) -> f32 {
 
 #[test]
 fn adain_and_tone_map_match_diffusers() {
-    let (Some(w), Some(f)) = (open("latent_upsampler_tiny.safetensors"), open("upsample_pipeline_tiny.safetensors")) else {
+    let (Some(w), Some(f)) = (
+        open("latent_upsampler_tiny.safetensors"),
+        open("upsample_pipeline_tiny.safetensors"),
+    ) else {
         return;
     };
     let be = Cpu;
@@ -50,10 +55,19 @@ fn adain_and_tone_map_match_diffusers() {
             w: wd,
         };
         let y = upsample(&be, &up, &v, &opts).unwrap();
-        let want = f.get(&format!("expected.{name}"), &[c, t, 2 * h, 2 * wd]).unwrap();
+        let want = f
+            .get(&format!("expected.{name}"), &[c, t, 2 * h, 2 * wd])
+            .unwrap();
         let e = rel(&be.download(&y.buf)[..y.len()], &want);
         eprintln!("{name}: rel {e:.2e}");
         assert!(e <= 2e-3, "{name}: {e}");
     }
-    assert!(UpsampleOptions { adain_factor: 0.0, tone_map_compression_ratio: 1.5 }.validate().is_err());
+    assert!(
+        UpsampleOptions {
+            adain_factor: 0.0,
+            tone_map_compression_ratio: 1.5
+        }
+        .validate()
+        .is_err()
+    );
 }

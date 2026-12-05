@@ -51,7 +51,11 @@ fn generation(a: &EnhanceArgs, gen_json: Option<&serde_json::Value>) -> Generati
     if let Some(v) = gen_json {
         match v.get("eos_token_id") {
             Some(serde_json::Value::Array(ids)) => {
-                g.eos = ids.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect()
+                g.eos = ids
+                    .iter()
+                    .filter_map(|x| x.as_u64())
+                    .map(|x| x as u32)
+                    .collect()
             }
             Some(x) if x.is_u64() => g.eos = vec![x.as_u64().unwrap() as u32],
             _ => {}
@@ -60,8 +64,16 @@ fn generation(a: &EnhanceArgs, gen_json: Option<&serde_json::Value>) -> Generati
             if let Some(t) = v.get("temperature").and_then(|x| x.as_f64()) {
                 g.temperature = t as f32;
             }
-            g.top_k = v.get("top_k").and_then(|x| x.as_u64()).map(|x| x as usize).or(g.top_k);
-            g.top_p = v.get("top_p").and_then(|x| x.as_f64()).map(|x| x as f32).or(g.top_p);
+            g.top_k = v
+                .get("top_k")
+                .and_then(|x| x.as_u64())
+                .map(|x| x as usize)
+                .or(g.top_k);
+            g.top_p = v
+                .get("top_p")
+                .and_then(|x| x.as_f64())
+                .map(|x| x as f32)
+                .or(g.top_p);
         }
     }
     if a.enhance_sample {
@@ -73,7 +85,11 @@ fn generation(a: &EnhanceArgs, gen_json: Option<&serde_json::Value>) -> Generati
 /// Byte ids in the tiny vocabulary for the synthetic decoder, with an
 /// image's placeholders expanded around the tiny image token.
 fn synthetic_ids(text: &str, vocab: u32, image: Option<usize>) -> Vec<u32> {
-    let bytes = |t: &str| t.bytes().map(|b| b as u32 % (vocab - 3)).collect::<Vec<u32>>();
+    let bytes = |t: &str| {
+        t.bytes()
+            .map(|b| b as u32 % (vocab - 3))
+            .collect::<Vec<u32>>()
+    };
     match (image, text.split_once(enhance::IMAGE_TOKEN)) {
         (Some(n), Some((pre, post))) => {
             let mut ids = bytes(pre);
@@ -130,38 +146,54 @@ pub fn enhance_prompts<B: Backend>(
                     };
                     let patches = proc.process(&image::prepare_enhance_image(im, 64))?;
                     let feats = tower.forward(be, &patches)?;
-                    let system = a.enhance_system_prompt.as_deref().unwrap_or(enhance::LTX2_5_I2V_SYSTEM_PROMPT);
-                    let text = enhance::chat_template(system, &enhance::user_message(p, true), true);
+                    let system = a
+                        .enhance_system_prompt
+                        .as_deref()
+                        .unwrap_or(enhance::LTX2_5_I2V_SYSTEM_PROMPT);
+                    let text =
+                        enhance::chat_template(system, &enhance::user_message(p, true), true);
                     let ids = synthetic_ids(&text, vocab, Some(feats.tokens));
-                    let (e, ple) = enhance::multimodal_embeds(&dec, &ids, vocab - 3, &feats.embedded)?;
+                    let (e, ple) =
+                        enhance::multimodal_embeds(&dec, &ids, vocab - 3, &feats.embedded)?;
                     (ids, Some((e, ple)))
                 }
                 None => {
-                    let system = a.enhance_system_prompt.as_deref().unwrap_or(enhance::LTX2_5_T2V_SYSTEM_PROMPT);
-                    let text = enhance::chat_template(system, &enhance::user_message(p, false), false);
+                    let system = a
+                        .enhance_system_prompt
+                        .as_deref()
+                        .unwrap_or(enhance::LTX2_5_T2V_SYSTEM_PROMPT);
+                    let text =
+                        enhance::chat_template(system, &enhance::user_message(p, false), false);
                     (synthetic_ids(&text, vocab, None), None)
                 }
             };
             let (ids, pads) = enhance::pad_to_alignment(&ids, 0, 8);
             let emb = embeds.as_ref().map(|(e, p)| (&e[..], &p[..]));
             let (new, _) = enhance::generate(be, &dec, &ids, pads, emb, &g, &mut |_| {})?;
-            let words: String = new.iter().map(|&t| (b'a' + (t % 26) as u8) as char).collect();
+            let words: String = new
+                .iter()
+                .map(|&t| (b'a' + (t % 26) as u8) as char)
+                .collect();
             out.push(format!("{p} {words}"));
         }
     } else {
         let root = model_dir.context("--enhance-prompt needs --model-dir (or --synthetic)")?;
-        let Some(pe) = crate::models::component_dir(Some(root), extras_dir, "prompt_enhancer") else {
+        let Some(pe) = crate::models::component_dir(Some(root), extras_dir, "prompt_enhancer")
+        else {
             bail!(
                 "--enhance-prompt: no prompt_enhancer/ under {} or the extras tree (--extras-dir; LTX-2.5's dedicated enhancer)",
                 root.display()
             );
         };
-        let read = |p: &Path| std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()));
+        let read =
+            |p: &Path| std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()));
         let cfg_json: serde_json::Value = serde_json::from_str(&read(&pe.join("config.json"))?)
             .context("prompt_enhancer/config.json")?;
         let gen_path = pe.join("generation_config.json");
         let gen_json: Option<serde_json::Value> = match gen_path.is_file() {
-            true => Some(serde_json::from_str(&read(&gen_path)?).context("generation_config.json")?),
+            true => {
+                Some(serde_json::from_str(&read(&gen_path)?).context("generation_config.json")?)
+            }
             false => None,
         };
         let cfg = DecoderConfig::from_json(&cfg_json)?;
@@ -171,7 +203,8 @@ pub fn enhance_prompts<B: Backend>(
             .map(|d| d.join("tokenizer.json"))
             .find(|p| p.is_file())
             .context("no processor/tokenizer.json (or tokenizer/tokenizer.json)")?;
-        let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
+        let tokenizer =
+            Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
         let open = || SafetensorsDir::open(&pe).with_context(|| format!("open {}", pe.display()));
         let decoder = Decoder::open(be, open()?, cfg, WeightQuant::Native)?;
         let image_side = match image {
@@ -182,7 +215,8 @@ pub fn enhance_prompts<B: Backend>(
                     .map(|d| d.join("processor_config.json"))
                     .filter(|p| p.is_file());
                 let processor = if let Some(pc) = pc {
-                    let v: serde_json::Value = serde_json::from_str(&read(&pc)?).context("processor_config.json")?;
+                    let v: serde_json::Value =
+                        serde_json::from_str(&read(&pc)?).context("processor_config.json")?;
                     ImageProcessor::from_json(&v)?
                 } else {
                     ImageProcessor::gemma4()
@@ -201,7 +235,10 @@ pub fn enhance_prompts<B: Backend>(
             }
             None => None,
         };
-        eprintln!("prompt enhancer loaded in {:.1}s", t0.elapsed().as_secs_f64());
+        eprintln!(
+            "prompt enhancer loaded in {:.1}s",
+            t0.elapsed().as_secs_f64()
+        );
         let e = Enhancer {
             tokenizer,
             decoder,
@@ -243,7 +280,13 @@ mod tests {
         .unwrap();
         let g = generation(&a, Some(&v));
         assert_eq!(g, GenerationConfig::ltx25());
-        let s = generation(&EnhanceArgs { enhance_sample: true, ..a }, Some(&v));
+        let s = generation(
+            &EnhanceArgs {
+                enhance_sample: true,
+                ..a
+            },
+            Some(&v),
+        );
         assert!(s.do_sample && s.top_k == Some(64) && s.top_p == Some(0.95));
     }
 }

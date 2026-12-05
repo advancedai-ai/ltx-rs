@@ -14,7 +14,7 @@ use crate::run::{RunArgs, write_outputs};
 use anyhow::{Context, Result, bail};
 use ltx_core::{Backend, dfr, schedule};
 use ltx_model::pipeline::FrameCondition;
-use ltx_model::pipeline_dfr::{DfrRecipe, Detailer, InterpolateTemporal, LatentResample, Noise};
+use ltx_model::pipeline_dfr::{Detailer, DfrRecipe, InterpolateTemporal, LatentResample, Noise};
 use std::path::PathBuf;
 
 #[derive(clap::Args, Clone)]
@@ -79,14 +79,28 @@ fn ladder(s: &str) -> Result<Vec<f32>> {
 pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
     let a = &d.run;
     if a.transformer_dir.is_some() || a.steps.is_some() || a.sigmas.is_some() {
-        bail!("dfr runs the distilled transformer on its own ladders (--stage1-sigmas / --stage2-sigmas / --temporal-sigmas)");
+        bail!(
+            "dfr runs the distilled transformer on its own ladders (--stage1-sigmas / --stage2-sigmas / --temporal-sigmas)"
+        );
     }
-    if a.guidance_scale.is_some() || a.stg_scale.is_some() || a.modality_scale.is_some() || a.audio_guidance_scale.is_some() {
+    if a.guidance_scale.is_some()
+        || a.stg_scale.is_some()
+        || a.modality_scale.is_some()
+        || a.audio_guidance_scale.is_some()
+    {
         bail!("dfr's distilled passes run without guidance");
     }
     let (w, h, frames) = match a.synthetic {
-        true => (a.width.unwrap_or(128), a.height.unwrap_or(128), a.frames.unwrap_or(41)),
-        false => (a.width.unwrap_or(1216), a.height.unwrap_or(704), a.frames.unwrap_or(121)),
+        true => (
+            a.width.unwrap_or(128),
+            a.height.unwrap_or(128),
+            a.frames.unwrap_or(41),
+        ),
+        false => (
+            a.width.unwrap_or(1216),
+            a.height.unwrap_or(704),
+            a.frames.unwrap_or(121),
+        ),
     };
 
     let mut conditions = Vec::new();
@@ -94,17 +108,29 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
         let (imgs, _) = media::read_frames(p).with_context(|| format!("--cond {}", p.display()))?;
         conditions.push(FrameCondition {
             frames: media::to_frames(&imgs)?,
-            index: d.cond_index.get(i).copied().unwrap_or(if i == 0 { 0 } else { -1 }),
+            index: d
+                .cond_index
+                .get(i)
+                .copied()
+                .unwrap_or(if i == 0 { 0 } else { -1 }),
             strength: d.cond_strength.get(i).copied().unwrap_or(1.0),
         });
     }
-    let (s1, s2, st) = (ladder(&d.stage1_sigmas)?, ladder(&d.stage2_sigmas)?, ladder(&d.temporal_sigmas)?);
+    let (s1, s2, st) = (
+        ladder(&d.stage1_sigmas)?,
+        ladder(&d.stage2_sigmas)?,
+        ladder(&d.temporal_sigmas)?,
+    );
     let canvas = dfr::resolve_canvas(frames, 8)?;
     eprintln!(
         "dfr: stage 1 {}x{}, stage 2 {w}x{h}{}; {frames} frames on a {}-frame canvas, slots at {:?}; {} round(s) -> {} frames at {} fps",
         w / 2,
         h / 2,
-        if d.epilogue { format!(", epilogue {}x{}", 2 * w, 2 * h) } else { String::new() },
+        if d.epilogue {
+            format!(", epilogue {}x{}", 2 * w, 2 * h)
+        } else {
+            String::new()
+        },
         canvas.frames,
         canvas.positions,
         d.rounds,
@@ -119,10 +145,14 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
     let temporal: Option<&dyn LatentResample<B>> = match (d.rounds, d.temporal_stub) {
         (0, _) => None,
         (_, true) => {
-            eprintln!("temporal rounds use the interpolating stub, not the temporal latent upsampler");
+            eprintln!(
+                "temporal rounds use the interpolating stub, not the temporal latent upsampler"
+            );
             Some(&InterpolateTemporal)
         }
-        (_, false) => loaded_temporal.as_ref().map(|t| t as &dyn LatentResample<B>),
+        (_, false) => loaded_temporal
+            .as_ref()
+            .map(|t| t as &dyn LatentResample<B>),
     };
     let m = a.load_with(be, true, true)?;
     let lora: Vec<_> = d.lora.iter().map(|s| crate::ic::file_strength(s)).collect();
@@ -132,7 +162,11 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
             let t = std::time::Instant::now();
             let (mut dit, conn) = crate::models::load_detailer(be, &largs, &lora)?;
             dit.attn8 = a.attn8()?;
-            eprintln!("detailing DiT (with {} LoRA(s)) loaded in {:.1}s", lora.len(), t.elapsed().as_secs_f64());
+            eprintln!(
+                "detailing DiT (with {} LoRA(s)) loaded in {:.1}s",
+                lora.len(),
+                t.elapsed().as_secs_f64()
+            );
             Some((dit, conn))
         }
     };
@@ -145,8 +179,14 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
         None => None,
     };
     eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
-    let det = detailer.as_ref().map(|(dit, _)| Detailer { dit, ctx: ctx2.as_ref() });
-    let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
+    let det = detailer.as_ref().map(|(dit, _)| Detailer {
+        dit,
+        ctx: ctx2.as_ref(),
+    });
+    let up = m
+        .upsampler
+        .as_ref()
+        .context("latent upsampler not loaded")?;
     let recipe = DfrRecipe {
         width: w,
         height: h,
@@ -172,7 +212,10 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
         &recipe,
         &mut noise,
         &mut |s| {
-            eprintln!("\n{s} (previous stage {:.1}s)", stage_t.elapsed().as_secs_f64());
+            eprintln!(
+                "\n{s} (previous stage {:.1}s)",
+                stage_t.elapsed().as_secs_f64()
+            );
             stage_t = std::time::Instant::now();
         },
         &mut || {
@@ -180,7 +223,10 @@ pub fn run<B: Backend>(be: &B, d: &DfrArgs) -> Result<()> {
             eprint!("\rstep {steps}");
         },
     )?;
-    eprintln!("total {:.1}s, {steps} DiT steps", t0.elapsed().as_secs_f64());
+    eprintln!(
+        "total {:.1}s, {steps} DiT steps",
+        t0.elapsed().as_secs_f64()
+    );
     let audio = if a.no_audio { None } else { out.audio.as_ref() };
     write_outputs(&a.out, &out.frames, out.fps, audio, out.sample_rate)
 }

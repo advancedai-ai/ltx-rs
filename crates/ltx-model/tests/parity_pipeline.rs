@@ -28,8 +28,11 @@ use std::path::PathBuf;
 const TOL: f32 = 2e-3;
 
 fn open(name: &str) -> SafetensorsDir {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
-    SafetensorsDir::open(&p).unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    SafetensorsDir::open(&p)
+        .unwrap_or_else(|e| panic!("{name}: {e} (run scripts/reference/fixtures_*.py)"))
 }
 
 fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
@@ -40,22 +43,45 @@ fn get(src: &SafetensorsDir, name: &str) -> (Vec<f32>, Vec<usize>) {
 fn rel(what: &str, a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len(), "{what}: lengths");
     let scale = b.iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
-    let e = a
-        .iter()
-        .zip(b)
-        .fold(0f32, |m, (x, y)| if (x - y).is_nan() { f32::INFINITY } else { m.max((x - y).abs()) })
-        / scale;
+    let e = a.iter().zip(b).fold(0f32, |m, (x, y)| {
+        if (x - y).is_nan() {
+            f32::INFINITY
+        } else {
+            m.max((x - y).abs())
+        }
+    }) / scale;
     eprintln!("  {what}: {e:.2e}");
     e
 }
 
 fn pipeline(be: &Cpu) -> Pipeline<Cpu> {
     Pipeline {
-        dit: LtxDit::load(be, LtxDitConfig::tiny(), &open("dit_tiny.safetensors"), &LoadOptions::default())
+        dit: LtxDit::load(
+            be,
+            LtxDitConfig::tiny(),
+            &open("dit_tiny.safetensors"),
+            &LoadOptions::default(),
+        )
+        .unwrap(),
+        vae: VideoVae::load(
+            be,
+            VaeConfig::tiny(),
+            &open("vae_tiny.safetensors"),
+            true,
+            true,
+        )
+        .unwrap(),
+        audio_vae: Some(
+            AudioVae::load(
+                be,
+                AudioVaeConfig::tiny(),
+                &open("audio_vae_tiny.safetensors"),
+            )
             .unwrap(),
-        vae: VideoVae::load(be, VaeConfig::tiny(), &open("vae_tiny.safetensors"), true, true).unwrap(),
-        audio_vae: Some(AudioVae::load(be, AudioVaeConfig::tiny(), &open("audio_vae_tiny.safetensors")).unwrap()),
-        vocoder: Some(Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap()),
+        ),
+        vocoder: Some(
+            Vocoder::load(be, VocoderConfig::tiny(), &open("vocoder_tiny.safetensors")).unwrap(),
+        ),
     }
 }
 
@@ -66,7 +92,12 @@ fn case(name: &str, conds: &[(isize, f32)], sigmas: &[f32]) {
 
     // The prompt: the connectors get the real (unpadded) rows of the stacked
     // states, layer-major, as `parity_text` does.
-    let conn = Connectors::load(&be, &open("text_connectors_tiny.safetensors"), ConnectorsConfig::tiny()).unwrap();
+    let conn = Connectors::load(
+        &be,
+        &open("text_connectors_tiny.safetensors"),
+        ConnectorsConfig::tiny(),
+    )
+    .unwrap();
     let (stacked, s) = get(&fx, "prompt.stacked");
     let (mask, _) = get(&fx, "prompt.mask");
     let (t, cl) = (s[0], s[1]);
@@ -102,31 +133,50 @@ fn case(name: &str, conds: &[(isize, f32)], sigmas: &[f32]) {
         seed: 0,
         conditions,
         audio: true,
-        noise: Some((get(&fx, &format!("{name}.noise_video")).0, get(&fx, &format!("{name}.noise_audio")).0)),
+        noise: Some((
+            get(&fx, &format!("{name}.noise_video")).0,
+            get(&fx, &format!("{name}.noise_audio")).0,
+        )),
         guidance: None,
         extras: Default::default(),
     };
     eprintln!("case {name}:");
     let mut timings = Timings::default();
-    let d = pipe.denoise(&be, &ctx, &req, &mut timings, &mut |_, _| {}).unwrap();
-    let mut worst = rel("final latents", &d.latents, &get(&fx, &format!("{name}.latents")).0);
+    let d = pipe
+        .denoise(&be, &ctx, &req, &mut timings, &mut |_, _| {})
+        .unwrap();
+    let mut worst = rel(
+        "final latents",
+        &d.latents,
+        &get(&fx, &format!("{name}.latents")).0,
+    );
 
     let px = pipe.decode_video(&be, &d).unwrap();
     let px = be.download(&px.buf);
     let want = get(&fx, &format!("{name}.decoded")).0;
     worst = worst.max(rel("decoded video", &px, &want));
     // The pipeline's output_type "np" frames: `clamp(x / 2 + 0.5, 0, 1)`.
-    let map = |v: &[f32]| v.iter().map(|x| (x * 0.5 + 0.5).clamp(0.0, 1.0)).collect::<Vec<_>>();
+    let map = |v: &[f32]| {
+        v.iter()
+            .map(|x| (x * 0.5 + 0.5).clamp(0.0, 1.0))
+            .collect::<Vec<_>>()
+    };
     worst = worst.max(rel("frames in [0, 1]", &map(&px), &map(&want)));
 
     let (audio, rate) = pipe.decode_audio(&be, &d).unwrap();
     assert_eq!(rate, 48_000);
     let (wave, ws) = get(&fx, &format!("{name}.audio"));
-    assert_eq!((audio.channels, audio.data.len()), (ws[0], wave.len()), "waveform shape");
+    assert_eq!(
+        (audio.channels, audio.data.len()),
+        (ws[0], wave.len()),
+        "waveform shape"
+    );
     worst = worst.max(rel("waveform", &audio.data, &wave));
 
     // `generate` gives the same frames through its u8 conversion.
-    let out = pipe.generate(&be, &ctx, &req, &mut Timings::default(), &mut |_, _| {}).unwrap();
+    let out = pipe
+        .generate(&be, &ctx, &req, &mut Timings::default(), &mut |_, _| {})
+        .unwrap();
     let mut off = 0usize;
     for (i, &v) in out.frames.data.iter().enumerate() {
         // `[F, H, W, 3]` u8 vs the reference `[3, F, H, W]` mapped to u8.
@@ -151,5 +201,9 @@ fn pipeline_first_frames() {
 /// −1 (trimmed to one pixel frame), strengths below 1, σ0 = 0.975.
 #[test]
 fn pipeline_keyframes() {
-    case("b", &[(0, 1.0), (1, 0.9), (-1, 0.7)], &[0.975, 0.909375, 0.725, 0.421875]);
+    case(
+        "b",
+        &[(0, 1.0), (1, 0.9), (-1, 0.7)],
+        &[0.975, 0.909375, 0.725, 0.421875],
+    );
 }

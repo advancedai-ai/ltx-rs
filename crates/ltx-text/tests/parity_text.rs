@@ -18,14 +18,21 @@ fn rel(a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len());
     let scale = b.iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
     a.iter().zip(b).fold(0f32, |m, (x, y)| {
-        if (x - y).is_nan() { f32::INFINITY } else { m.max((x - y).abs()) }
+        if (x - y).is_nan() {
+            f32::INFINITY
+        } else {
+            m.max((x - y).abs())
+        }
     }) / scale
 }
 
 fn fixture(rel_path: &str) -> Option<SafetensorsDir> {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel_path);
     if !p.is_file() {
-        eprintln!("skipped: {} is absent (run scripts/reference/fixtures_text.py)", p.display());
+        eprintln!(
+            "skipped: {} is absent (run scripts/reference/fixtures_text.py)",
+            p.display()
+        );
         return None;
     }
     Some(SafetensorsDir::open(&p).unwrap())
@@ -40,10 +47,7 @@ fn prompts(src: &SafetensorsDir) -> Vec<(Vec<u32>, usize)> {
     (0..2)
         .map(|b| {
             let start = (0..T).find(|&i| mask[b * T + i] > 0.5).unwrap();
-            (
-                (start..T).map(|i| ids[b * T + i] as u32).collect(),
-                start,
-            )
+            ((start..T).map(|i| ids[b * T + i] as u32).collect(), start)
         })
         .collect()
 }
@@ -69,11 +73,14 @@ fn parity_text_gemma() {
             if resident {
                 g.encode(&be, &ids, start, &mut sink).unwrap();
             } else {
-                g.encode_streamed(&be, &src, &ids, start, &mut sink).unwrap();
+                g.encode_streamed(&be, &src, &ids, start, &mut sink)
+                    .unwrap();
             }
             assert_eq!(got.len(), cfg.states());
             for (l, gl) in got.iter().enumerate() {
-                let want = src.get(&format!("expected.hidden.{l}"), &[2, T, h]).unwrap();
+                let want = src
+                    .get(&format!("expected.hidden.{l}"), &[2, T, h])
+                    .unwrap();
                 let e = rel(gl, &want[(b * T + start) * h..][..n * h]);
                 eprintln!("resident {resident} prompt {b} (n = {n}) state {l}: {e:.2e}");
                 worst = worst.max(e);

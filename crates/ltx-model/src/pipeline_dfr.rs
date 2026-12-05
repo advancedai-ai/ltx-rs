@@ -1490,14 +1490,7 @@ impl<B: Backend> Pipeline<B> {
         p2.reference = Some((&s1.video, 2));
         p2.sigmas = recipe.stage2_sigmas;
         p2.noise_scale = Some(recipe.stage2_sigmas[0]);
-        let mut cur = self.dfr_pass_with(
-            be,
-            dit2,
-            ctx2,
-            &p2,
-            noise,
-            on_step,
-        )?;
+        let mut cur = self.dfr_pass_with(be, dit2, ctx2, &p2, noise, on_step)?;
         let tcr = self.tcr();
         let mut fps = recipe.frame_rate;
         let mut requested = recipe.num_frames;
@@ -1565,14 +1558,7 @@ impl<B: Backend> Pipeline<B> {
             pe.noise_scale = Some(recipe.stage2_sigmas[0]);
             pe.freeze_audio = true;
             pe.video_tiles = Some(&tiles);
-            cur = self.dfr_pass_with(
-                be,
-                dit2,
-                ctx2,
-                &pe,
-                noise,
-                on_step,
-            )?;
+            cur = self.dfr_pass_with(be, dit2, ctx2, &pe, noise, on_step)?;
         }
         // The shipped audio is stage 1's.
         let mut out = cur;
@@ -1613,6 +1599,12 @@ impl<B: Backend> LatentResample<B> for InterpolateTemporal {
                 }
             }
         }
-        Ok(Vol { buf: be.upload(&y), c, t, h: x.h, w: x.w })
+        Ok(Vol {
+            buf: be.upload(&y),
+            c,
+            t,
+            h: x.h,
+            w: x.w,
+        })
     }
 }

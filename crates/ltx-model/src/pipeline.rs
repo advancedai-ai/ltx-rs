@@ -14,8 +14,8 @@
 
 use crate::audio_vae::AudioVae;
 use crate::connectors::TextContext;
-use crate::latent_upsampler::LatentUpsampler;
 use crate::dit::{DitInputs, LtxDit};
+use crate::latent_upsampler::LatentUpsampler;
 use crate::vae::{VideoVae, Vol};
 use crate::vocoder::Vocoder;
 use ltx_core::{
@@ -115,7 +115,11 @@ impl GuidanceScales {
     }
     /// Any term or rescale that changes the step.
     pub fn active(&self) -> bool {
-        self.do_cfg() || self.do_stg() || self.do_modality() || self.rescale > 0.0 || self.audio_rescale > 0.0
+        self.do_cfg()
+            || self.do_stg()
+            || self.do_modality()
+            || self.rescale > 0.0
+            || self.audio_rescale > 0.0
     }
 }
 
@@ -187,7 +191,9 @@ impl Default for Extras {
 /// f32 torch divides the coordinates by).
 pub fn conditioning_frame_rate(frame_rate: f32, motion_speed: f32) -> Result<f32> {
     if !(motion_speed > 0.0) {
-        return Err(Error::Config(format!("motion_speed must be positive, got {motion_speed}")));
+        return Err(Error::Config(format!(
+            "motion_speed must be positive, got {motion_speed}"
+        )));
     }
     Ok((frame_rate as f64 / motion_speed as f64) as f32)
 }
@@ -299,7 +305,13 @@ pub fn condition_pixels(f: &Frames, w: usize, h: usize, keep: usize) -> Vec<f32>
 /// `_prepare_keyframe_coords`: an appended condition's patch boundaries
 /// (`[3][rows][2]`), placed at its pixel frame without the causal shift; a
 /// single-pixel-frame keyframe spans one pixel timestep.
-pub fn keyframe_coords(c: &PlacedCondition, lh: usize, lw: usize, scale: [usize; 3], fps: f32) -> Vec<f32> {
+pub fn keyframe_coords(
+    c: &PlacedCondition,
+    lh: usize,
+    lw: usize,
+    scale: [usize; 3],
+    fps: f32,
+) -> Vec<f32> {
     let n = c.latent_frames * lh * lw;
     let mut out = vec![0f32; 6 * n];
     for f in 0..c.latent_frames {
@@ -308,10 +320,17 @@ pub fn keyframe_coords(c: &PlacedCondition, lh: usize, lw: usize, scale: [usize;
                 let r = (f * lh + y) * lw + x;
                 let starts = [f, y, x];
                 for d in 0..3 {
-                    let (mut s, mut e) = ((starts[d] * scale[d]) as f32, ((starts[d] + 1) * scale[d]) as f32);
+                    let (mut s, mut e) = (
+                        (starts[d] * scale[d]) as f32,
+                        ((starts[d] + 1) * scale[d]) as f32,
+                    );
                     if d == 0 {
                         s += c.pixel_frame_idx as f32;
-                        e = if c.pixel_frames == 1 { s + 1.0 } else { e + c.pixel_frame_idx as f32 };
+                        e = if c.pixel_frames == 1 {
+                            s + 1.0
+                        } else {
+                            e + c.pixel_frame_idx as f32
+                        };
                         s /= fps;
                         e /= fps;
                     }
@@ -424,7 +443,9 @@ impl<B: Backend> Pipeline<B> {
     ) -> Result<Denoised> {
         let g = &req.geometry;
         if init.is_some() && !req.conditions.is_empty() {
-            return Err(Error::Config("frame conditions with supplied latents are not ported".into()));
+            return Err(Error::Config(
+                "frame conditions with supplied latents are not ported".into(),
+            ));
         }
         let cfg = &self.dit.cfg;
         let lc = cfg.in_channels;
@@ -442,8 +463,7 @@ impl<B: Backend> Pipeline<B> {
         let per_frame = lh * lw;
         let plan = ConditionPlan::new(
             g,
-            &req
-                .conditions
+            &req.conditions
                 .iter()
                 .map(|c| Condition {
                     frames: c.frames.t,
@@ -453,24 +473,35 @@ impl<B: Backend> Pipeline<B> {
                 .collect::<Vec<_>>(),
         )?;
         if plan.base_tokens != lf * per_frame {
-            return Err(Error::Geometry("the VAE's compression is not LTX's 8×32×32".into()));
+            return Err(Error::Geometry(
+                "the VAE's compression is not LTX's 8×32×32".into(),
+            ));
         }
         let n = plan.tokens();
         let ex = &req.extras;
         let cfps = conditioning_frame_rate(g.fps, ex.motion_speed)?;
         if init.is_some() && (ex.audio_latents.is_some() || ex.noise_scale.is_some()) {
-            return Err(Error::Config("audio latents / a noise scale with the two-stage recipe are not ported".into()));
+            return Err(Error::Config(
+                "audio latents / a noise scale with the two-stage recipe are not ported".into(),
+            ));
         }
         // The audio length: the supplied latents' (the reference infers it
         // from their shape), else the clip's.
-        let na = ex.audio_latents.as_ref().map_or(g.audio_frames(), |a| a.frames);
+        let na = ex
+            .audio_latents
+            .as_ref()
+            .map_or(g.audio_frames(), |a| a.frames);
 
         // 1. Conditions: encode, normalise, pack `[tokens, lc]`.
         let t0 = std::time::Instant::now();
         let mut clean = vec![0f32; n * lc];
         let mut placed = plan.conditions.iter();
         for c in &req.conditions {
-            let idx = if c.index < 0 { c.index.rem_euclid(lf as isize) as usize } else { c.index as usize };
+            let idx = if c.index < 0 {
+                c.index.rem_euclid(lf as isize) as usize
+            } else {
+                c.index as usize
+            };
             if idx >= lf {
                 continue;
             }
@@ -489,7 +520,8 @@ impl<B: Backend> Pipeline<B> {
             let rows = be.alloc(inner * lc);
             be.patchify(&z.buf, lc, z.t, z.h, z.w, (1, 1, 1), &rows, 0);
             let rows = be.download(&rows);
-            clean[p.token_offset * lc..(p.token_offset + p.tokens) * lc].copy_from_slice(&rows[..p.tokens * lc]);
+            clean[p.token_offset * lc..(p.token_offset + p.tokens) * lc]
+                .copy_from_slice(&rows[..p.tokens * lc]);
         }
         timings.encode_s = t0.elapsed().as_secs_f64();
 
@@ -521,7 +553,9 @@ impl<B: Backend> Pipeline<B> {
                     None => audio_noise,
                     Some(al) => {
                         if al.packed.len() != na * la {
-                            return Err(Error::Config("supplied audio latents have the wrong shape".into()));
+                            return Err(Error::Config(
+                                "supplied audio latents have the wrong shape".into(),
+                            ));
                         }
                         audio_noise
                             .iter()
@@ -533,10 +567,17 @@ impl<B: Backend> Pipeline<B> {
             ),
             Some(it) => {
                 if it.video.len() != n * lc || it.audio.len() != na * la {
-                    return Err(Error::Config("supplied latents have the wrong shape".into()));
+                    return Err(Error::Config(
+                        "supplied latents have the wrong shape".into(),
+                    ));
                 }
                 let ns = it.noise_scale;
-                let mix = |z: &[f32], l: &[f32]| -> Vec<f32> { z.iter().zip(l).map(|(z, l)| ns * z + (1.0 - ns) * l).collect() };
+                let mix = |z: &[f32], l: &[f32]| -> Vec<f32> {
+                    z.iter()
+                        .zip(l)
+                        .map(|(z, l)| ns * z + (1.0 - ns) * l)
+                        .collect()
+                };
                 (mix(&noise, it.video), mix(&audio_noise, it.audio))
             }
         };
@@ -545,7 +586,10 @@ impl<B: Backend> Pipeline<B> {
         // RoPE time at the conditioning frame rate (`fps / motion_speed`).
         let mut coords = cfg.video_coords(lf, lh, lw, cfps);
         for p in plan.conditions.iter().filter(|p| p.latent_index > 0) {
-            coords = concat_coords(&coords, &keyframe_coords(p, lh, lw, cfg.vae_scale_factors, cfps));
+            coords = concat_coords(
+                &coords,
+                &keyframe_coords(p, lh, lw, cfg.vae_scale_factors, cfps),
+            );
         }
         let pos = self.dit.positions(be, &coords, &cfg.audio_coords(na));
 
@@ -557,20 +601,35 @@ impl<B: Backend> Pipeline<B> {
         if dump_path.is_some() {
             let (cv, ca) = (be.download(&ctx.video), be.download(&ctx.audio));
             let (dv, da) = (cv.len() / ctx.seq_len, ca.len() / ctx.seq_len);
-            dump.push(("ctx_video".into(), vec![ctx.seq_len, dv], cv[..ctx.seq_len * dv].to_vec()));
-            dump.push(("ctx_audio".into(), vec![ctx.seq_len, da], ca[..ctx.seq_len * da].to_vec()));
+            dump.push((
+                "ctx_video".into(),
+                vec![ctx.seq_len, dv],
+                cv[..ctx.seq_len * dv].to_vec(),
+            ));
+            dump.push((
+                "ctx_audio".into(),
+                vec![ctx.seq_len, da],
+                ca[..ctx.seq_len * da].to_vec(),
+            ));
         }
         // 4. Denoise.
         let guidance = req.guidance.as_ref().filter(|g| g.scales.active());
         if let Some(g) = guidance {
             if g.scales.do_cfg() && g.negative.is_none() {
-                return Err(Error::Config("CFG needs the negative prompt's context".into()));
+                return Err(Error::Config(
+                    "CFG needs the negative prompt's context".into(),
+                ));
             }
             if g.scales.do_stg() && g.scales.stg_blocks.is_empty() {
-                return Err(Error::Config("STG needs spatio-temporal guidance blocks".into()));
+                return Err(Error::Config(
+                    "STG needs spatio-temporal guidance blocks".into(),
+                ));
             }
             if let Some(&b) = g.scales.stg_blocks.iter().find(|&&b| b >= cfg.layers) {
-                return Err(Error::Config(format!("STG block {b} of a {}-block DiT", cfg.layers)));
+                return Err(Error::Config(format!(
+                    "STG block {b} of a {}-block DiT",
+                    cfg.layers
+                )));
             }
         }
         let steps = req.schedule.steps();
@@ -616,18 +675,33 @@ impl<B: Backend> Pipeline<B> {
                 // Everything in x0 space (`convert_velocity_to_x0`), as the
                 // reference: deltas `(scale − 1)·(cond − uncond)` for CFG and
                 // modality, `scale·(cond − perturbed)` for STG.
-                let x0 = |x: &[f32], v: &[f32]| x.iter().zip(v).map(|(xj, vj)| xj - vj * s).collect::<Vec<f32>>();
+                let x0 = |x: &[f32], v: &[f32]| {
+                    x.iter()
+                        .zip(v)
+                        .map(|(xj, vj)| xj - vj * s)
+                        .collect::<Vec<f32>>()
+                };
                 let mut gv = x0(&x, &vv[..n * lc]);
                 let mut ga = x0(&xa, &va[..na * la]);
                 let (pv, pa) = (gv.clone(), ga.clone());
                 let mut terms: Vec<(Vec<f32>, Vec<f32>, f32, f32)> = Vec::new();
                 if gs.do_cfg() {
                     let (uv, ua) = forward(g.negative.expect("checked"), false, &[]);
-                    terms.push((x0(&x, &uv[..n * lc]), x0(&xa, &ua[..na * la]), gs.cfg - 1.0, gs.audio_cfg - 1.0));
+                    terms.push((
+                        x0(&x, &uv[..n * lc]),
+                        x0(&xa, &ua[..na * la]),
+                        gs.cfg - 1.0,
+                        gs.audio_cfg - 1.0,
+                    ));
                 }
                 if gs.do_stg() {
                     let (sv, sa) = forward(ctx, false, &gs.stg_blocks);
-                    terms.push((x0(&x, &sv[..n * lc]), x0(&xa, &sa[..na * la]), gs.stg, gs.audio_stg));
+                    terms.push((
+                        x0(&x, &sv[..n * lc]),
+                        x0(&xa, &sa[..na * la]),
+                        gs.stg,
+                        gs.audio_stg,
+                    ));
                 }
                 if gs.do_modality() {
                     let (mv, ma) = forward(ctx, true, &[]);
@@ -692,7 +766,14 @@ impl<B: Backend> Pipeline<B> {
             dump.push(("final_audio".into(), vec![na, la], xa.clone()));
             let tensors: Vec<ltx_core::export::Tensor> = dump
                 .into_iter()
-                .map(|(k, sh, v)| (k, safetensors::Dtype::F32, sh, ltx_core::export::f32_bytes(&v)))
+                .map(|(k, sh, v)| {
+                    (
+                        k,
+                        safetensors::Dtype::F32,
+                        sh,
+                        ltx_core::export::f32_bytes(&v),
+                    )
+                })
                 .collect();
             let meta = [
                 ("latent".to_string(), format!("{lf},{lh},{lw}")),
@@ -758,7 +839,9 @@ impl<B: Backend> Pipeline<B> {
         let g = &req.geometry;
         let half = two_stage_half(g)?;
         if !req.conditions.is_empty() {
-            return Err(Error::Config("the two-stage recipe takes no frame conditions here".into()));
+            return Err(Error::Config(
+                "the two-stage recipe takes no frame conditions here".into(),
+            ));
         }
         let lc = self.dit.cfg.in_channels;
         if up.cfg.in_channels != lc {
@@ -786,9 +869,13 @@ impl<B: Backend> Pipeline<B> {
             },
         };
         if req.extras.audio_latents.is_some() || req.extras.noise_scale.is_some() {
-            return Err(Error::Config("the two-stage recipe takes no audio latents or noise scale here".into()));
+            return Err(Error::Config(
+                "the two-stage recipe takes no audio latents or noise scale here".into(),
+            ));
         }
-        let d1 = self.denoise_from(be, ctx, &r1, &mut rng, None, timings, &mut |i, _| on_step(i, total))?;
+        let d1 = self.denoise_from(be, ctx, &r1, &mut rng, None, timings, &mut |i, _| {
+            on_step(i, total)
+        })?;
 
         let tu = std::time::Instant::now();
         let video = self.upsample_latents_with(be, up, &d1, opts)?;
@@ -819,13 +906,25 @@ impl<B: Backend> Pipeline<B> {
             audio: &d1.audio,
             noise_scale: stage2.schedule.sigmas[0],
         };
-        self.denoise_from(be, ctx, &r2, &mut rng, Some(&init), timings, &mut |i, _| on_step(s1 + i, total))
+        self.denoise_from(be, ctx, &r2, &mut rng, Some(&init), timings, &mut |i, _| {
+            on_step(s1 + i, total)
+        })
     }
 
     /// Stage 1's normalised packed latents → denormalised `[c, F, H, W]` →
     /// the upsampler → normalised packed `[F·2H·2W, c]`.
-    pub fn upsample_latents(&self, be: &B, up: &LatentUpsampler<B>, d: &Denoised) -> Result<Vec<f32>> {
-        self.upsample_latents_with(be, up, d, &crate::pipeline_upsample::UpsampleOptions::default())
+    pub fn upsample_latents(
+        &self,
+        be: &B,
+        up: &LatentUpsampler<B>,
+        d: &Denoised,
+    ) -> Result<Vec<f32>> {
+        self.upsample_latents_with(
+            be,
+            up,
+            d,
+            &crate::pipeline_upsample::UpsampleOptions::default(),
+        )
     }
 
     /// [`Pipeline::upsample_latents`] with AdaIN / tone map after the
@@ -947,6 +1046,9 @@ impl<B: Backend> Pipeline<B> {
         let (wave, ns) = voc.forward(be, &mel, mf);
         let ch = voc.cfg.vocoder.out_channels;
         let w = be.download(&wave);
-        Some((Audio::new(ch, w[..ch * ns].to_vec()), voc.cfg.output_sampling_rate))
+        Some((
+            Audio::new(ch, w[..ch * ns].to_vec()),
+            voc.cfg.output_sampling_rate,
+        ))
     }
 }

@@ -21,7 +21,10 @@ mod models;
 mod run;
 
 #[derive(Parser)]
-#[command(name = "ltx", about = "LTX-2.5 video + audio generation on CPU, WebGPU or CUDA")]
+#[command(
+    name = "ltx",
+    about = "LTX-2.5 video + audio generation on CPU, WebGPU or CUDA"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -174,6 +177,11 @@ enum Cmd {
         /// ladder's first sigma). Below 1 it also scales the fresh video noise.
         #[arg(long)]
         noise_scale: Option<f32>,
+        /// A LoRA `FILE[:STRENGTH]` merged into the DiT (and the
+        /// connectors, when it has that half) at load; repeatable. E.g. the
+        /// Slow-Motion-Control LoRA with `--motion-speed 0.2`.
+        #[arg(long)]
+        lora: Vec<String>,
         #[command(flatten)]
         dec: decode::DecoderArgs,
     },
@@ -268,7 +276,12 @@ fn resolve(kind: BackendKind) -> BackendKind {
     BackendKind::Cpu
 }
 
-fn check<B: Backend>(be: &B, kind: BackendKind, ops_only: bool, report: Option<&Path>) -> Result<()> {
+fn check<B: Backend>(
+    be: &B,
+    kind: BackendKind,
+    ops_only: bool,
+    report: Option<&Path>,
+) -> Result<()> {
     println!("{}", be.name());
     // bf16 activations on CUDA: ~3 significant digits per op; f16 weight
     // storage on WebGPU: ~3 digits in the partial sums.
@@ -284,7 +297,12 @@ fn check<B: Backend>(be: &B, kind: BackendKind, ops_only: bool, report: Option<&
     };
     let mut bad = 0;
     for r in &res {
-        println!("{:<52} rel {:.2e}  {}", r.name, r.rel_err, if r.ok { "ok" } else { "FAIL" });
+        println!(
+            "{:<52} rel {:.2e}  {}",
+            r.name,
+            r.rel_err,
+            if r.ok { "ok" } else { "FAIL" }
+        );
         bad += (!r.ok) as usize;
     }
     if let Some(p) = report {
@@ -296,7 +314,8 @@ fn check<B: Backend>(be: &B, kind: BackendKind, ops_only: bool, report: Option<&
             "backend": be.name(), "tolerance": tol, "passed": res.len() - bad,
             "total": res.len(), "cases": cases,
         });
-        std::fs::write(p, serde_json::to_vec_pretty(&v)?).with_context(|| format!("write {}", p.display()))?;
+        std::fs::write(p, serde_json::to_vec_pretty(&v)?)
+            .with_context(|| format!("write {}", p.display()))?;
     }
     if bad > 0 {
         bail!("{bad} of {} checks failed (tolerance {tol:e})", res.len());
@@ -319,7 +338,15 @@ pub(crate) fn parse_sigmas(s: &str, tokens: usize) -> Result<Schedule> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan(width: usize, height: usize, frames: usize, fps: f32, overlap: usize, sigmas: &str, json: bool) -> Result<()> {
+fn plan(
+    width: usize,
+    height: usize,
+    frames: usize,
+    fps: f32,
+    overlap: usize,
+    sigmas: &str,
+    json: bool,
+) -> Result<()> {
     let g = Geometry::new(width, height, frames, fps)?;
     let conds: Vec<Condition> = if overlap > 0 {
         vec![Condition {
@@ -351,8 +378,14 @@ fn plan(width: usize, height: usize, frames: usize, fps: f32, overlap: usize, si
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(());
     }
-    println!("canvas         {width}x{height}, {frames} frames at {fps} fps ({:.3} s)", g.duration_s());
-    println!("video latent   [128, {lf}, {lh}, {lw}] -> {} tokens", g.video_tokens());
+    println!(
+        "canvas         {width}x{height}, {frames} frames at {fps} fps ({:.3} s)",
+        g.duration_s()
+    );
+    println!(
+        "video latent   [128, {lf}, {lh}, {lw}] -> {} tokens",
+        g.video_tokens()
+    );
     if let Some(c) = cp.conditions.first() {
         println!(
             "condition      {} frames at latent 0 -> {} latent frames, {clean} clean tokens (timestep 0)",
@@ -360,8 +393,16 @@ fn plan(width: usize, height: usize, frames: usize, fps: f32, overlap: usize, si
         );
     }
     println!("new frames     {new_frames}");
-    println!("audio latent   [8, {}, 16] -> {} tokens of 128", g.audio_frames(), g.audio_frames());
-    println!("sigmas         {:?} ({} steps)", sched.sigmas, sched.steps());
+    println!(
+        "audio latent   [8, {}, 16] -> {} tokens of 128",
+        g.audio_frames(),
+        g.audio_frames()
+    );
+    println!(
+        "sigmas         {:?} ({} steps)",
+        sched.sigmas,
+        sched.steps()
+    );
     Ok(())
 }
 
@@ -388,11 +429,20 @@ fn main() -> Result<()> {
             json,
         } => plan(width, height, frames, fps, overlap, &sigmas, json),
         Cmd::VaeCompare { vae, dump } => vae_compare(&vae, &dump),
-        Cmd::VaeBench { backend, vae, dump, repeat } => {
+        Cmd::VaeBench {
+            backend,
+            vae,
+            dump,
+            repeat,
+        } => {
             let kind = resolve(backend);
             with_backend!(kind, |be| vae_bench(&be, &vae, &dump, repeat))
         }
-        Cmd::VaeCheck { backend, vae, reference } => {
+        Cmd::VaeCheck {
+            backend,
+            vae,
+            reference,
+        } => {
             let kind = resolve(backend);
             with_backend!(kind, |be| vae_check(&be, &vae, &reference))
         }
@@ -406,21 +456,39 @@ fn main() -> Result<()> {
             cond_crf,
             cond_audio,
             noise_scale,
+            lora,
             dec,
         } => {
+            let mut run = run;
+            run.lora = lora.iter().map(|s| ic::file_strength(s)).collect();
             let kind = resolve(run.backend);
             if two_stage {
                 if cond.is_some() || cond_audio.is_some() || noise_scale.is_some() {
-                    bail!("--two-stage takes no --cond / --cond-audio / --noise-scale (not ported for it)");
+                    bail!(
+                        "--two-stage takes no --cond / --cond-audio / --noise-scale (not ported for it)"
+                    );
                 }
-                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas, &dec))
+                with_backend!(kind, |be| run::generate_two_stage(
+                    &be,
+                    &run,
+                    &stage2_sigmas,
+                    &dec
+                ))
             } else {
                 let opts = run::CondOpts {
                     crf: cond_crf.unwrap_or(cond::LTX25_IMAGE_CRF),
                     audio: cond_audio,
                     noise_scale,
                 };
-                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength, &opts, &dec))
+                with_backend!(kind, |be| run::generate(
+                    &be,
+                    &run,
+                    cond.as_deref(),
+                    cond_index,
+                    cond_strength,
+                    &opts,
+                    &dec
+                ))
             }
         }
         Cmd::Ic {
@@ -460,7 +528,13 @@ fn main() -> Result<()> {
             next_prompts,
         } => {
             let kind = resolve(run.backend);
-            with_backend!(kind, |be| run::chain(&be, &run, clips, overlap, &next_prompts))
+            with_backend!(kind, |be| run::chain(
+                &be,
+                &run,
+                clips,
+                overlap,
+                &next_prompts
+            ))
         }
         Cmd::Dfr(args) => {
             let kind = resolve(args.run.backend);
@@ -489,14 +563,23 @@ fn vae_check<B: Backend>(be: &B, dir: &Path, reference: &Path) -> Result<()> {
     };
     println!("{}", be.name());
     let out = vae.decode_tapped(be, &z, &mut |name, v| {
-        let (Ok(sh), true) = (r.shape(name), true) else { return };
+        let (Ok(sh), true) = (r.shape(name), true) else {
+            return;
+        };
         let want = r.get(name, &sh).expect("reference stage");
         let got = be.download(&v.buf);
-        println!("{name:8} {:?} rel {:.2e}", [v.c, v.t, v.h, v.w], rel(&got[..want.len()], &want));
+        println!(
+            "{name:8} {:?} rel {:.2e}",
+            [v.c, v.t, v.h, v.w],
+            rel(&got[..want.len()], &want)
+        );
     })?;
     let sh = r.shape("out")?;
     let want = r.get("out", &sh)?;
-    println!("frames   {sh:?} rel {:.2e}", rel(&be.download(&out.buf)[..want.len()], &want));
+    println!(
+        "frames   {sh:?} rel {:.2e}",
+        rel(&be.download(&out.buf)[..want.len()], &want)
+    );
     Ok(())
 }
 
@@ -532,18 +615,38 @@ fn vae_taps<B: Backend>(be: &B, dir: &Path, dump: &Path) -> Result<Vec<(String, 
             h: lh,
             w: lw,
         },
-        &mut |name, v| taps.push((format!("{name} {:?}", [v.c, v.t, v.h, v.w]), be.download(&v.buf))),
+        &mut |name, v| {
+            taps.push((
+                format!("{name} {:?}", [v.c, v.t, v.h, v.w]),
+                be.download(&v.buf),
+            ))
+        },
     )?;
-    taps.push((format!("frames {:?}", [out.c, out.t, out.h, out.w]), be.download(&out.buf)));
-    eprintln!("{}: decode with taps {:.1}s", be.name(), t0.elapsed().as_secs_f64());
+    taps.push((
+        format!("frames {:?}", [out.c, out.t, out.h, out.w]),
+        be.download(&out.buf),
+    ));
+    eprintln!(
+        "{}: decode with taps {:.1}s",
+        be.name(),
+        t0.elapsed().as_secs_f64()
+    );
     Ok(taps)
 }
 
 fn vae_compare(dir: &Path, dump: &Path) -> Result<()> {
     #[cfg(all(feature = "wgpu", any(feature = "cuda", feature = "cuda-13")))]
     {
-        let a = vae_taps(&ltx_cuda::Cuda::new(0).map_err(|e| anyhow!("{e}"))?, dir, dump)?;
-        let b = vae_taps(&ltx_wgpu::Wgpu::new().map_err(|e| anyhow!("{e}"))?, dir, dump)?;
+        let a = vae_taps(
+            &ltx_cuda::Cuda::new(0).map_err(|e| anyhow!("{e}"))?,
+            dir,
+            dump,
+        )?;
+        let b = vae_taps(
+            &ltx_wgpu::Wgpu::new().map_err(|e| anyhow!("{e}"))?,
+            dir,
+            dump,
+        )?;
         for ((name, x), (_, y)) in a.iter().zip(&b) {
             let n = x.len().min(y.len());
             let scale = y[..n].iter().fold(0f32, |m, v| m.max(v.abs())) + 1e-6;
@@ -554,8 +657,13 @@ fn vae_compare(dir: &Path, dump: &Path) -> Result<()> {
                     (worst, at) = (e, i);
                 }
             }
-            let bad = (0..n).filter(|&i| (x[i] - y[i]).abs() > 0.1 * scale).count();
-            println!("{name:32} rel {:.2e}  worst at {at} of {n}, {bad} elems over 10%", worst / scale);
+            let bad = (0..n)
+                .filter(|&i| (x[i] - y[i]).abs() > 0.1 * scale)
+                .count();
+            println!(
+                "{name:32} rel {:.2e}  worst at {at} of {n}, {bad} elems over 10%",
+                worst / scale
+            );
         }
         Ok(())
     }
@@ -589,9 +697,23 @@ fn vae_bench<B: Backend>(be: &B, dir: &Path, dump: &Path, repeat: usize) -> Resu
         vae.denormalize(be, &z, lf * lh * lw);
         be.sync();
         let t0 = std::time::Instant::now();
-        let out = vae.decode(be, &Vol { buf: z, c: lc, t: lf, h: lh, w: lw })?;
+        let out = vae.decode(
+            be,
+            &Vol {
+                buf: z,
+                c: lc,
+                t: lf,
+                h: lh,
+                w: lw,
+            },
+        )?;
         be.sync();
-        println!("{}: decode {i} {:.3}s -> {:?}", be.name(), t0.elapsed().as_secs_f64(), [out.c, out.t, out.h, out.w]);
+        println!(
+            "{}: decode {i} {:.3}s -> {:?}",
+            be.name(),
+            t0.elapsed().as_secs_f64(),
+            [out.c, out.t, out.h, out.w]
+        );
     }
     Ok(())
 }
