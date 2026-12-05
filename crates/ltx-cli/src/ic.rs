@@ -315,9 +315,34 @@ pub fn write_npy(path: &Path, shape: &[usize], data: &[f32]) -> Result<()> {
     Ok(())
 }
 
+/// `ltx hdr`'s default canvas: the SDR source's own size (the adapter runs
+/// at the source resolution), floored to the 32-pixel grid and 8k + 1
+/// frames; diffusers' 768×512×121 only when there is no reference to read.
+fn hdr_canvas(src: Option<&Frames>) -> (usize, usize, usize) {
+    match src {
+        Some(f) if f.w >= 32 && f.h >= 32 && f.t >= 1 => {
+            (f.w / 32 * 32, f.h / 32 * 32, (f.t - 1) / 8 * 8 + 1)
+        }
+        _ => (768, 512, 121),
+    }
+}
+
 pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
     let (w, h, f) = if a.synthetic {
         (64, 64, 17)
+    } else if a.width.is_none() || a.height.is_none() || a.frames.is_none() {
+        let src = match a.refs.reference.first() {
+            Some(s) => Some(read_video(&file_strength(s).0)?),
+            None => None,
+        };
+        let c = hdr_canvas(src.as_ref());
+        eprintln!(
+            "hdr canvas {}x{}x{} (from the reference unless given)",
+            a.width.unwrap_or(c.0),
+            a.height.unwrap_or(c.1),
+            a.frames.unwrap_or(c.2)
+        );
+        c
     } else {
         (768, 512, 121)
     };
@@ -423,6 +448,14 @@ pub fn hdr<B: Backend>(be: &B, a: &HdrArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_canvas_follows_the_source() {
+        let f = |t, h, w| Frames::new(t, h, w, vec![0; t * h * w * 3]);
+        assert_eq!(hdr_canvas(Some(&f(48, 480, 832))), (832, 480, 41));
+        assert_eq!(hdr_canvas(Some(&f(121, 1080, 1920))), (1920, 1056, 121));
+        assert_eq!(hdr_canvas(None), (768, 512, 121));
+    }
 
     #[test]
     fn file_strength_splits_on_a_number() {
