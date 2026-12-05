@@ -899,6 +899,7 @@ dependencies = [
  "ltx-cpu",
  "ltx-model",
  "safetensors",
+ "serde_json",
  "tokenizers",
 ]
 

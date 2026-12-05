@@ -9,7 +9,13 @@ use ltx_core::{
 };
 use std::path::{Path, PathBuf};
 
+mod cond;
+mod decode;
+mod dfr;
 #[allow(dead_code)]
+mod enhance;
+#[allow(dead_code)]
+mod ic;
 mod media;
 mod models;
 mod run;
@@ -103,6 +109,35 @@ enum Cmd {
         #[arg(long, default_value_t = 3)]
         repeat: usize,
     },
+    /// An IC-LoRA clip (`LTX2InContextPipeline`): reference videos appended
+    /// as clean tokens with their own positions, the LoRA merged at load.
+    Ic {
+        #[command(flatten)]
+        run: run::RunArgs,
+        #[command(flatten)]
+        refs: ic::RefArgs,
+        /// `conditioning_attention_strength`: below 1 masks the generated
+        /// video's attention to (and from) the references.
+        #[arg(long, default_value_t = 1.0)]
+        attention_strength: f32,
+        /// `conditioning_attention_mask`: a grey video (brightness = mask)
+        /// at any size, 8k + 1 frames.
+        #[arg(long)]
+        attention_mask: Option<PathBuf>,
+        /// Condition frames (an image, a .y4m, or a directory of images).
+        #[arg(long)]
+        cond: Option<PathBuf>,
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        cond_index: isize,
+        #[arg(long, default_value_t = 1.0)]
+        cond_strength: f32,
+    },
+    /// SDR → linear HDR (`LTX2HDRPipeline`, LogC3): writes `<out>.npy`
+    /// (float32 [F, H, W, 3]) and an sRGB `<out>.y4m` preview.
+    Hdr {
+        #[command(flatten)]
+        args: ic::HdrArgs,
+    },
     /// One clip from a prompt (optionally conditioned on frames).
     Generate {
         #[command(flatten)]
@@ -123,7 +158,27 @@ enum Cmd {
         /// Stage 2's ladder (distilled | stage2 | N).
         #[arg(long, default_value = "stage2")]
         stage2_sigmas: String,
+        /// H.264 CRF a single-image condition is re-compressed at before
+        /// encode (needs `ffmpeg` with libx264); default LTX-2.5's 18, 0 =
+        /// off. Multi-frame conditions are never re-compressed.
+        #[arg(long)]
+        cond_crf: Option<u32>,
+        /// A WAV whose audio-VAE latents start the soundtrack (diffusers'
+        /// `audio_latents`), re-noised to the noise scale: with σ0 = 1 (the
+        /// distilled ladder) they are replaced by noise entirely, as in the
+        /// reference; use a ladder starting below 1 (`--sigmas stage2`) or
+        /// `--noise-scale`.
+        #[arg(long)]
+        cond_audio: Option<PathBuf>,
+        /// diffusers' `noise_scale`: the initial noise level (default the
+        /// ladder's first sigma). Below 1 it also scales the fresh video noise.
+        #[arg(long)]
+        noise_scale: Option<f32>,
+        #[command(flatten)]
+        dec: decode::DecoderArgs,
     },
+    /// Decode an `LTX_DUMP` file's video latents with the diffusion decoder.
+    Decode(decode::DecodeArgs),
     /// strobe's chained stream offline: back-to-back clips, each after the
     /// first conditioned on the previous clip's last `--overlap` frames,
     /// stitched into one video with level-matched, crossfaded audio.
@@ -140,6 +195,10 @@ enum Cmd {
         #[arg(long = "next-prompt")]
         next_prompts: Vec<String>,
     },
+    /// Diffusion Fidelity Rendering (diffusers' DFR recipe): keyframe
+    /// slots, two spatial stages, optional temporal refine rounds and a
+    /// tiled epilogue.
+    Dfr(dfr::DfrArgs),
 }
 
 /// Run `body` with the selected backend; an explicit choice never falls back.
@@ -344,16 +403,55 @@ fn main() -> Result<()> {
             cond_strength,
             two_stage,
             stage2_sigmas,
+            cond_crf,
+            cond_audio,
+            noise_scale,
+            dec,
         } => {
             let kind = resolve(run.backend);
             if two_stage {
-                if cond.is_some() {
-                    bail!("--two-stage takes no --cond (frame conditions are not ported for it)");
+                if cond.is_some() || cond_audio.is_some() || noise_scale.is_some() {
+                    bail!("--two-stage takes no --cond / --cond-audio / --noise-scale (not ported for it)");
                 }
-                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas))
+                with_backend!(kind, |be| run::generate_two_stage(&be, &run, &stage2_sigmas, &dec))
             } else {
-                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength))
+                let opts = run::CondOpts {
+                    crf: cond_crf.unwrap_or(cond::LTX25_IMAGE_CRF),
+                    audio: cond_audio,
+                    noise_scale,
+                };
+                with_backend!(kind, |be| run::generate(&be, &run, cond.as_deref(), cond_index, cond_strength, &opts, &dec))
             }
+        }
+        Cmd::Ic {
+            run,
+            refs,
+            attention_strength,
+            attention_mask,
+            cond,
+            cond_index,
+            cond_strength,
+        } => {
+            let kind = resolve(run.backend);
+            with_backend!(kind, |be| ic::ic(
+                &be,
+                &run,
+                &refs,
+                attention_strength,
+                attention_mask.as_deref(),
+                run.motion_speed,
+                cond.as_deref(),
+                cond_index,
+                cond_strength
+            ))
+        }
+        Cmd::Hdr { args } => {
+            let kind = resolve(args.backend);
+            with_backend!(kind, |be| ic::hdr(&be, &args))
+        }
+        Cmd::Decode(a) => {
+            let kind = resolve(a.backend);
+            with_backend!(kind, |be| decode::decode_dump(&be, &a))
         }
         Cmd::Chain {
             run,
@@ -363,6 +461,10 @@ fn main() -> Result<()> {
         } => {
             let kind = resolve(run.backend);
             with_backend!(kind, |be| run::chain(&be, &run, clips, overlap, &next_prompts))
+        }
+        Cmd::Dfr(args) => {
+            let kind = resolve(args.run.backend);
+            with_backend!(kind, |be| dfr::run(&be, &args))
         }
     }
 }

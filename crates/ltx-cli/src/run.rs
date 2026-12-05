@@ -1,5 +1,6 @@
 //! `ltx generate` and `ltx chain`.
 
+use crate::decode::DecoderArgs;
 use crate::media;
 use crate::models::{self, LoadArgs, Loaded};
 use crate::{BackendKind, parse_sigmas};
@@ -7,15 +8,16 @@ use anyhow::{Context, Result, bail};
 use ltx_core::{
     Backend,
     chain::{ChainConfig, ChainStats, Clip, ClipModel, Clock, Frames, run_chain},
-    plan::{Condition, ConditionPlan, Geometry},
+    plan::{Condition, ConditionPlan, Geometry, VAE_TEMPORAL},
     quant::WeightQuant,
     schedule::{FULL_STEPS, Schedule},
     stitch::{Audio, ClipAudioStitcher},
 };
 use ltx_model::{
     connectors::TextContext,
+    duration_head::DurationBounds,
     pipeline::{
-        DEFAULT_NEGATIVE_PROMPT, FrameCondition, Guidance, GuidanceScales, Request, Stage2, Timings,
+        DEFAULT_NEGATIVE_PROMPT, Extras, FrameCondition, Guidance, GuidanceScales, Request, Stage2, Timings,
         two_stage_half,
     },
 };
@@ -31,6 +33,12 @@ pub struct RunArgs {
     /// audio_vae/, vocoder/, connectors/, text_encoder/, tokenizer/).
     #[arg(long)]
     pub model_dir: Option<PathBuf>,
+    /// The release's extra components (`duration_head/`, `prompt_enhancer/`,
+    /// `processor/`, `diffusion_decoder/`, `temporal_latent_upsampler/`) when
+    /// they are not under `--model-dir`; default `<model-dir>/../ltx25-extras`
+    /// when it exists.
+    #[arg(long)]
+    pub extras_dir: Option<PathBuf>,
     /// The tiny configs on synthetic weights: the whole path, no download,
     /// noise for output.
     #[arg(long)]
@@ -46,9 +54,17 @@ pub struct RunArgs {
     pub width: Option<usize>,
     #[arg(long)]
     pub height: Option<usize>,
-    /// Pixel frames, 8k + 1.
+    /// Pixel frames, 8k + 1. Omitted with a checkpoint that has
+    /// `duration_head/` (`generate`): predicted from the prompt, as
+    /// diffusers' pipelines do without `num_frames`.
     #[arg(long)]
     pub frames: Option<usize>,
+    /// Lower bound of the predicted duration (seconds; no `--frames`).
+    #[arg(long, default_value_t = 1.0)]
+    pub min_seconds: f64,
+    /// Upper bound of the predicted duration (seconds; no `--frames`).
+    #[arg(long, default_value_t = 20.0)]
+    pub max_seconds: f64,
     #[arg(long, default_value_t = 24.0)]
     pub fps: f32,
     /// The distilled recipe's ladder: distilled | stage2 | N (unshifted
@@ -107,9 +123,23 @@ pub struct RunArgs {
     /// Video only.
     #[arg(long)]
     pub no_audio: bool,
+    /// diffusers' `motion_speed`: RoPE time runs at `fps / motion_speed`
+    /// (0.2 = the Slow-Motion-Control LoRA's 5× slow motion); the clip's
+    /// length and audio stay at `--fps`.
+    #[arg(long, default_value_t = 1.0)]
+    pub motion_speed: f32,
     /// Writes `<out>.y4m` and `<out>.wav`.
     #[arg(long, default_value = "out")]
     pub out: PathBuf,
+    /// Rewrite the prompt(s) with `<model-dir>/prompt_enhancer/` (Gemma 4
+    /// E2B, with its vision tower on the first `--cond` frame) and
+    /// `processor/` first, as diffusers' `enable_prompt_enhancement=True`
+    /// (T2V / I2V system prompt, greedy, no-repeat 5-grams); prints the
+    /// enhanced prompt.
+    #[arg(long)]
+    pub enhance_prompt: bool,
+    #[command(flatten)]
+    pub enhance: crate::enhance::EnhanceArgs,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum, PartialEq, Debug)]
@@ -121,7 +151,7 @@ pub enum Recipe {
 
 impl RunArgs {
     /// The full (SFT) transformer's recipe?
-    fn full(&self) -> bool {
+    pub(crate) fn full(&self) -> bool {
         match self.recipe {
             Recipe::Full => true,
             Recipe::Distilled => false,
@@ -134,7 +164,7 @@ impl RunArgs {
     }
 
     /// The ladder for `tokens` packed video tokens (keyframes included).
-    fn schedule(&self, tokens: usize) -> Result<Schedule> {
+    pub(crate) fn schedule(&self, tokens: usize) -> Result<Schedule> {
         if let Some(s) = &self.sigmas {
             if self.steps.is_some() {
                 bail!("--steps and --sigmas both set the ladder: give one");
@@ -153,7 +183,7 @@ impl RunArgs {
     /// The recipe's guidance with the flags applied. The full recipe's STG
     /// block 28 falls back to the last block of a smaller DiT (the tiny
     /// synthetic one).
-    fn scales(&self, layers: usize) -> GuidanceScales {
+    pub(crate) fn scales(&self, layers: usize) -> GuidanceScales {
         let mut g = if self.full() { GuidanceScales::full() } else { GuidanceScales::off() };
         let set = |v: &mut f32, o: Option<f32>| {
             if let Some(x) = o {
@@ -181,7 +211,7 @@ impl RunArgs {
 
     /// Scales, the negative prompt's context (encoded when CFG is on) and a
     /// one-line summary.
-    fn guidance<B: Backend>(&self, be: &B, m: &Loaded<B>) -> Result<(GuidanceScales, Option<TextContext<B>>)> {
+    pub(crate) fn guidance<B: Backend>(&self, be: &B, m: &Loaded<B>) -> Result<(GuidanceScales, Option<TextContext<B>>)> {
         let g = self.scales(m.pipeline.dit.cfg.layers);
         if !g.active() {
             eprintln!("guidance off");
@@ -204,13 +234,19 @@ impl RunArgs {
     }
 
     /// The recipe's 832×480×121, or a canvas the tiny VAE can hold.
-    fn geometry(&self) -> Result<Geometry> {
+    pub(crate) fn geometry(&self) -> Result<Geometry> {
         self.geometry_for(false)
     }
 
     /// With `two_stage`, the model card's two-stage canvas 896×512 (stage 1
     /// at 448×256), or 128×128 on the tiny stack.
     fn geometry_for(&self, two_stage: bool) -> Result<Geometry> {
+        self.geometry_frames(two_stage, None)
+    }
+
+    /// [`RunArgs::geometry_for`] with `predicted` frames (the duration
+    /// head's) when `--frames` is absent.
+    fn geometry_frames(&self, two_stage: bool, predicted: Option<usize>) -> Result<Geometry> {
         let (w, h, f) = match (self.synthetic, two_stage) {
             (true, false) => (64, 64, 17),
             (true, true) => (128, 128, 17),
@@ -220,46 +256,129 @@ impl RunArgs {
         Ok(Geometry::new(
             self.width.unwrap_or(w),
             self.height.unwrap_or(h),
-            self.frames.unwrap_or(f),
+            self.frames.or(predicted).unwrap_or(f),
             self.fps,
         )?)
+    }
+
+    /// `--motion-speed` (the request's other extras at their defaults).
+    fn extras(&self) -> Extras {
+        Extras {
+            motion_speed: self.motion_speed,
+            ..Extras::default()
+        }
+    }
+
+    /// The duration head's frame count when `--frames` is absent and the
+    /// checkpoint has one (diffusers' `auto_duration`), from the positive
+    /// prompt's connector outputs.
+    fn predicted_frames<B: Backend>(&self, be: &B, m: &Loaded<B>, ctx: &TextContext<B>) -> Result<Option<usize>> {
+        let bounds = DurationBounds {
+            min_seconds: self.min_seconds,
+            max_seconds: self.max_seconds,
+            ..DurationBounds::new(self.fps as f64, VAE_TEMPORAL)
+        };
+        bounds.validate()?;
+        let (None, Some(head)) = (self.frames, m.duration.as_ref()) else {
+            return Ok(None);
+        };
+        let s = head.predict_frames(be, ctx, &bounds)?;
+        if s.off_grid_bounds {
+            eprintln!(
+                "duration bounds [{:.2}s, {:.2}s] at {:.2} fps admit no frame count on the 8k + 1 grid; using the nearest",
+                bounds.min_seconds, bounds.max_seconds, bounds.fps
+            );
+        }
+        eprintln!(
+            "duration head: {:.2}s{} -> {} frames ({:.2}s at {} fps)",
+            s.seconds,
+            if s.clamped { " (clamped)" } else { "" },
+            s.frames,
+            s.frames as f64 / bounds.fps,
+            self.fps
+        );
+        Ok(Some(s.frames))
+    }
+
+    /// With `--enhance-prompt`: these args with the prompt (and `next`, the
+    /// chain's later prompts) rewritten by the prompt enhancer, before the
+    /// pipeline loads. `image`: a frame condition, whose first frame makes
+    /// the first prompt's enhancement I2V (diffusers hands the enhancer the
+    /// first condition image).
+    fn enhanced<B: Backend>(&self, be: &B, image: Option<&Path>, next: &[String]) -> Result<(RunArgs, Vec<String>)> {
+        if !self.enhance_prompt {
+            return Ok((self.clone(), next.to_vec()));
+        }
+        let frame = match image {
+            Some(p) => {
+                let (frames, _) = media::read_frames(p)?;
+                let f = frames.into_iter().next().context("the condition has no frames")?;
+                Some(ltx_text::image::Rgb8 {
+                    width: f.width,
+                    height: f.height,
+                    data: f.rgb,
+                })
+            }
+            None => None,
+        };
+        let all: Vec<String> = std::iter::once(self.prompt.clone()).chain(next.iter().cloned()).collect();
+        let mut out = crate::enhance::enhance_prompts(
+            be,
+            self.model_dir.as_deref(),
+            self.extras_dir.as_deref(),
+            self.synthetic,
+            &self.enhance,
+            &all,
+            frame.as_ref(),
+        )?;
+        let rest = out.split_off(1);
+        let mut a = self.clone();
+        a.prompt = out.remove(0);
+        Ok((a, rest))
     }
 
     fn load<B: Backend>(&self, be: &B, encoder: bool) -> Result<Loaded<B>> {
         self.load_with(be, encoder, false)
     }
 
-    fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
+    /// The [`LoadArgs`] of this run (no LoRA).
+    pub(crate) fn load_args(&self, encoder: bool, upsampler: bool) -> Result<LoadArgs> {
         let quant = match self.weights.as_str() {
             "native" => WeightQuant::Native,
             other => other.parse().map_err(|e| anyhow::anyhow!("--weights {other}: {e}"))?,
         };
-        let attn8: ltx_model::dit::Attn8 =
-            self.attn8.parse().map_err(|e| anyhow::anyhow!("--attn8 {e}"))?;
-        let mut m = models::load(
-            be,
-            &LoadArgs {
-                model_dir: self.model_dir.clone(),
-                synthetic: self.synthetic,
-                quant,
-                audio: !self.no_audio,
-                encoder,
-                upsampler,
-                transformer_dir: self.transformer_dir.clone(),
-            },
-        )?;
+        Ok(LoadArgs {
+            model_dir: self.model_dir.clone(),
+            extras_dir: self.extras_dir.clone(),
+            synthetic: self.synthetic,
+            quant,
+            audio: !self.no_audio,
+            encoder,
+            upsampler,
+            transformer_dir: self.transformer_dir.clone(),
+            lora: vec![],
+        })
+    }
+
+    pub(crate) fn attn8(&self) -> Result<ltx_model::dit::Attn8> {
+        self.attn8.parse().map_err(|e| anyhow::anyhow!("--attn8 {e}"))
+    }
+
+    pub(crate) fn load_with<B: Backend>(&self, be: &B, encoder: bool, upsampler: bool) -> Result<Loaded<B>> {
+        let attn8 = self.attn8()?;
+        let mut m = models::load(be, &self.load_args(encoder, upsampler)?)?;
         m.pipeline.dit.attn8 = attn8;
         Ok(m)
     }
 }
 
-fn path_with(out: &Path, ext: &str) -> PathBuf {
+pub(crate) fn path_with(out: &Path, ext: &str) -> PathBuf {
     let mut p = out.as_os_str().to_owned();
     p.push(ext);
     PathBuf::from(p)
 }
 
-fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, rate: usize) -> Result<()> {
+pub(crate) fn write_outputs(out: &Path, frames: &Frames, fps: f32, audio: Option<&Audio>, rate: usize) -> Result<()> {
     let y = path_with(out, ".y4m");
     media::write_y4m(&y, frames.t, frames.w, frames.h, &frames.data, fps.round() as u32)?;
     eprintln!("wrote {} ({} frames {}x{})", y.display(), frames.t, frames.w, frames.h);
@@ -285,7 +404,7 @@ fn tokens(g: &Geometry, conditions: &[FrameCondition]) -> Result<usize> {
     Ok(ConditionPlan::new(g, &c)?.tokens())
 }
 
-fn report(t: &Timings) {
+pub(crate) fn report(t: &Timings) {
     let denoise: f64 = t.steps_s.iter().sum();
     eprintln!(
         "condition encode {:.2}s, denoise {:.2}s ({} steps, {:.2}s/step), decode {:.2}s, audio {:.2}s",
@@ -304,18 +423,24 @@ fn report(t: &Timings) {
 /// The model card's two-stage recipe: stage 1 at half the canvas with
 /// `--sigmas`, the ×2 latent upsampler, stage 2 at the full canvas with
 /// `stage2_sigmas` (default the card's STAGE_2 tail).
-pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) -> Result<()> {
-    let g = a.geometry_for(true)?;
+pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str, dec: &DecoderArgs) -> Result<()> {
+    // Fail on a bad canvas before loading anything.
+    two_stage_half(&a.geometry_for(true)?)?;
+    let (a, _) = a.enhanced(be, None, &[])?;
+    let a = &a;
+    let m = a.load_with(be, false, true)?;
+    let uopts = dec.upsample_options()?;
+    let ddec = dec.diffusion_decode.then(|| dec.load(be, a)).transpose()?;
+    let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
+    let t0 = std::time::Instant::now();
+    let ctx = m.text.encode(be, &a.prompt)?;
+    eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
+    let g = a.geometry_frames(true, a.predicted_frames(be, &m, &ctx)?)?;
     let half = two_stage_half(&g)?;
     eprintln!(
         "two-stage: stage 1 at {}x{}, stage 2 at {}x{}",
         half.width, half.height, g.width, g.height
     );
-    let m = a.load_with(be, false, true)?;
-    let up = m.upsampler.as_ref().context("latent upsampler not loaded")?;
-    let t0 = std::time::Instant::now();
-    let ctx = m.text.encode(be, &a.prompt)?;
-    eprintln!("prompt encoded in {:.2}s", t0.elapsed().as_secs_f64());
     let (scales, neg) = a.guidance(be, &m)?;
     let req = Request {
         geometry: g,
@@ -329,40 +454,80 @@ pub fn generate_two_stage<B: Backend>(be: &B, a: &RunArgs, stage2_sigmas: &str) 
             scales,
             negative: neg.as_ref(),
         }),
+        extras: a.extras(),
     };
     let stage2 = Stage2 {
         schedule: parse_sigmas(stage2_sigmas, g.video_tokens())?,
         noise: None,
     };
     let mut t = Timings::default();
-    let out = m
-        .pipeline
-        .generate_two_stage(be, &ctx, up, &req, &stage2, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
+    let on_step = &mut |i, n| eprint!("\rstep {i}/{n}");
+    let out = match &ddec {
+        None => m.pipeline.generate_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?,
+        Some(dd) => {
+            let d = m.pipeline.denoise_two_stage_with(be, &ctx, up, &req, &stage2, &uopts, &mut t, on_step)?;
+            diffusion_finish(be, &m, dd, &d, dec, a.seed, &mut t)?
+        }
+    };
     eprintln!();
     report(&t);
     write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
 }
 
-pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isize, strength: f32) -> Result<()> {
-    let g = a.geometry()?;
+/// `generate`'s conditioning options beyond the frames.
+pub struct CondOpts {
+    /// CRF of single-image conditions (0 = off).
+    pub crf: u32,
+    pub audio: Option<PathBuf>,
+    pub noise_scale: Option<f32>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn generate<B: Backend>(
+    be: &B,
+    a: &RunArgs,
+    cond: Option<&Path>,
+    index: isize,
+    strength: f32,
+    opts: &CondOpts,
+    dec: &DecoderArgs,
+) -> Result<()> {
+    // Fail on a bad canvas before loading anything.
+    a.geometry()?;
+    let (a, _) = a.enhanced(be, cond, &[])?;
+    let a = &a;
     let conditions = match cond {
         Some(p) => {
             let (imgs, _) = media::read_frames(p)?;
             vec![FrameCondition {
-                frames: media::to_frames(&imgs)?,
+                frames: crate::cond::condition_frames(&imgs, opts.crf)?,
                 index,
                 strength,
             }]
         }
         None => vec![],
     };
-    let tokens = tokens(&g, &conditions)?;
-    let schedule = a.schedule(tokens)?;
     let m = a.load(be, !conditions.is_empty())?;
+    let ddec = dec.diffusion_decode.then(|| dec.load(be, a)).transpose()?;
     let t0 = std::time::Instant::now();
     let ctx = m.text.encode(be, &a.prompt)?;
+    let g = a.geometry_frames(false, a.predicted_frames(be, &m, &ctx)?)?;
+    let tokens = tokens(&g, &conditions)?;
+    let schedule = a.schedule(tokens)?;
     let (scales, neg) = a.guidance(be, &m)?;
     eprintln!("prompt encoded in {:.2}s; {} steps", t0.elapsed().as_secs_f64(), schedule.steps());
+    let mut extras = a.extras();
+    extras.noise_scale = opts.noise_scale;
+    if let Some(p) = &opts.audio {
+        if a.no_audio {
+            bail!("--cond-audio with --no-audio");
+        }
+        let ns = opts.noise_scale.unwrap_or(schedule.sigmas[0]);
+        if ns >= 1.0 {
+            eprintln!("warning: noise scale {ns}: the audio condition is replaced by noise entirely (diffusers' semantics); pass --noise-scale < 1 or a ladder starting below 1");
+        }
+        extras.audio_latents = Some(crate::cond::audio_latents(be, p, &g, a.model_dir.as_deref(), a.synthetic)?);
+    }
     let req = Request {
         geometry: g,
         schedule,
@@ -374,12 +539,43 @@ pub fn generate<B: Backend>(be: &B, a: &RunArgs, cond: Option<&Path>, index: isi
             scales,
             negative: neg.as_ref(),
         }),
+        extras,
     };
     let mut t = Timings::default();
-    let out = m.pipeline.generate(be, &ctx, &req, &mut t, &mut |i, n| eprint!("\rstep {i}/{n}"))?;
+    let on_step = &mut |i, n| eprint!("\rstep {i}/{n}");
+    let out = match &ddec {
+        None => m.pipeline.generate(be, &ctx, &req, &mut t, on_step)?,
+        Some(dd) => {
+            let d = m.pipeline.denoise(be, &ctx, &req, &mut t, on_step)?;
+            diffusion_finish(be, &m, dd, &d, dec, a.seed, &mut t)?
+        }
+    };
     eprintln!();
     report(&t);
     write_outputs(&a.out, &out.frames, g.fps, out.audio.as_ref(), out.sample_rate)
+}
+
+/// The video through the diffusion decoder, the audio as usual.
+fn diffusion_finish<B: Backend>(
+    be: &B,
+    m: &Loaded<B>,
+    dd: &ltx_model::diffusion_decoder::DiffusionDecoder<B>,
+    d: &ltx_model::pipeline::Denoised,
+    dec: &DecoderArgs,
+    seed: u64,
+    t: &mut Timings,
+) -> Result<ltx_model::pipeline::Output> {
+    let t0 = std::time::Instant::now();
+    let frames = crate::decode::decode_denoised(be, &m.pipeline, dd, d, &dec.options(seed))?;
+    t.decode_s = t0.elapsed().as_secs_f64();
+    eprintln!("\ndiffusion decode {:.2}s", t.decode_s);
+    let t1 = std::time::Instant::now();
+    let (audio, sample_rate) = match m.pipeline.decode_audio(be, d) {
+        Some((x, r)) => (Some(x), r),
+        None => (None, 0),
+    };
+    t.audio_s = t1.elapsed().as_secs_f64();
+    Ok(ltx_model::pipeline::Output { frames, audio, sample_rate })
 }
 
 /// A clip model over the loaded pipeline; prompts are encoded once each.
@@ -426,6 +622,7 @@ impl<B: Backend> ClipModel for PipelineClips<'_, B> {
                 scales: self.scales.clone(),
                 negative: self.negative.as_ref(),
             }),
+            extras: self.a.extras(),
         };
         debug_assert!(cond.is_none_or(|f| f.t == self.overlap));
         let mut t = Timings::default();
@@ -463,6 +660,10 @@ pub fn chain<B: Backend>(be: &B, a: &RunArgs, clips: usize, overlap: usize, next
     }
     // Continuations condition at index 0: no appended tokens.
     let schedule = a.schedule(g.video_tokens())?;
+    // diffusers enhances each call's prompt; the chain's continuation
+    // conditions are frames, not images, so every clip is T2V enhancement.
+    let (a, next) = a.enhanced(be, None, next)?;
+    let (a, next) = (&a, &next[..]);
     let m = a.load(be, true)?;
     let (scales, negative) = a.guidance(be, &m)?;
     let mut model = PipelineClips {

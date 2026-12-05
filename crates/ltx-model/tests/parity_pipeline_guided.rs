@@ -135,6 +135,7 @@ fn case(name: &str, conds: &[(isize, f32)], steps: usize, scales: GuidanceScales
             scales,
             negative: cfg.then_some(&neg),
         }),
+        extras: Default::default(),
     };
     let d = pipe.denoise(&be, &ctx, &req, &mut Timings::default(), &mut |_, _| {}).unwrap();
     let mut worst = rel("final latents", &d.latents, &get(&fx, &format!("{name}.latents")).0);

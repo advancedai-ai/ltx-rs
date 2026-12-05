@@ -367,6 +367,13 @@ struct Kernels {
 
     // ---- ltx latent upsampler ----
     add_act: CudaFunction,
+
+    // ---- ltx ic ----
+    attn_grouped: CudaFunction,
+
+    // ---- ltx decoders ----
+    tone_map: CudaFunction,
+    neighborhood_attn: CudaFunction,
 }
 
 #[derive(Debug)]
@@ -1038,6 +1045,13 @@ impl Cuda {
 
             // ---- ltx latent upsampler ----
             add_act: get("fw_add_act")?,
+
+            // ---- ltx ic ----
+            attn_grouped: get("fw_attn_grouped")?,
+
+            // ---- ltx decoders ----
+            tone_map: get("fw_tone_map")?,
+            neighborhood_attn: get("fw_neighborhood_attention")?,
         };
         let stream = ctx.default_stream();
         let copy = ctx.new_stream().map_err(err)?;
@@ -1517,11 +1531,13 @@ impl Cuda {
             (&k.attn_wide, "attention (wide heads, d <= 512)"),
         ];
         // ---- ltx dit ----
-        let ltx: [(&CudaFunction, &'static str); 3] = [
+        let ltx: [(&CudaFunction, &'static str); 4] = [
             (&k.head_split_rope_heads, "head_split (per-head rope)"),
             (&k.head_gate, "attention head gate"),
             // ---- ltx latent upsampler ----
             (&k.add_act, "add + activation"),
+            // ---- ltx ic ----
+            (&k.attn_grouped, "attention (IC reference mask)"),
         ];
         // ---- ltx vae ----
         let vae: [(&CudaFunction, &'static str); 6] = [
@@ -1532,9 +1548,15 @@ impl Cuda {
             (&k.ltx_space_to_depth, "space_to_depth3d"),
             (&k.ltx_depth_to_space, "depth_to_space3d"),
         ];
+        // ---- ltx decoders ----
+        let decoders: [(&CudaFunction, &'static str); 2] = [
+            (&k.tone_map, "tone map"),
+            (&k.neighborhood_attn, "neighborhood attention (3-D)"),
+        ];
         all.iter()
             .chain(vae.iter())
             .chain(ltx.iter())
+            .chain(decoders.iter())
             .find(|(g, _)| std::ptr::eq(*g, f))
             .map_or("kernel", |(_, n)| n)
     }
@@ -4997,13 +5019,118 @@ impl Backend for Cuda {
             &[Arg::P(self.ptr(x)), Arg::P(self.ptr(r)), Arg::L(n as i64), Arg::I(act_code)],
         );
     }
+
+    // ---- ltx ic ----
+    fn attention_grouped(
+        &self,
+        q: &CuBuf,
+        k: &CuBuf,
+        v: &CuBuf,
+        heads: usize,
+        kv_heads: usize,
+        n: usize,
+        d: usize,
+        groups: &CuBuf,
+        weights: &CuBuf,
+        out: &CuBuf,
+    ) {
+        assert!(d <= 512 && d.is_multiple_of(4) && heads.is_multiple_of(kv_heads));
+        assert!(
+            heads * n * d <= q.len
+                && kv_heads * n * d <= k.len
+                && kv_heads * n * d <= v.len
+                && n * heads * d <= out.len
+                && n <= groups.len
+                && n <= weights.len
+        );
+        assert!(groups.f32 && weights.f32, "attention_grouped: groups / weights must be upload_u32 / upload_table buffers");
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.attn_grouped,
+            (n as u32, heads as u32, 1),
+            (128, 1, 1),
+            &[
+                Arg::P(self.ptr(q)),
+                Arg::P(self.ptr(k)),
+                Arg::P(self.ptr(v)),
+                Arg::P(self.ptr(groups)),
+                Arg::P(self.ptr(weights)),
+                Arg::P(self.ptr(out)),
+                Arg::I(heads as i32),
+                Arg::I(kv_heads as i32),
+                Arg::I(n as i32),
+                Arg::I(d as i32),
+                Arg::F(1.0 / (d as f32).sqrt()),
+            ],
+        );
+    }
+
+    // ---- ltx decoders ----
+    fn tone_map(&self, x: &CuBuf, n: usize, compression: f32) {
+        assert!(n <= x.len && !x.f32);
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.tone_map,
+            Self::elems(n),
+            (256, 1, 1),
+            &[Arg::P(self.ptr(x)), Arg::L(n as i64), Arg::F(compression * 0.75)],
+        );
+    }
+
+    fn neighborhood_attention(
+        &self,
+        q: &CuBuf,
+        k: &CuBuf,
+        v: &CuBuf,
+        heads: usize,
+        grid: (usize, usize, usize),
+        kernel: (usize, usize, usize),
+        d: usize,
+        out: &CuBuf,
+    ) {
+        let (gt, gh, gw) = grid;
+        let rows = gt * gh * gw;
+        let n = heads * rows * d;
+        assert!(d <= 128, "neighborhood_attention: head dim {d} > 128");
+        assert!(n <= q.len && n <= k.len && n <= v.len && n <= out.len);
+        assert!(!q.f32 && !k.f32 && !v.f32 && !out.f32);
+        if n == 0 {
+            return;
+        }
+        self.launch(
+            &self.f.neighborhood_attn,
+            ((rows * heads) as u32, 1, 1),
+            (64, 1, 1),
+            &[
+                Arg::P(self.ptr(q)),
+                Arg::P(self.ptr(k)),
+                Arg::P(self.ptr(v)),
+                Arg::P(self.ptr(out)),
+                Arg::I(rows as i32),
+                Arg::I(heads as i32),
+                Arg::I(d as i32),
+                Arg::I(gt as i32),
+                Arg::I(gh as i32),
+                Arg::I(gw as i32),
+                Arg::I(kernel.0.min(gt) as i32),
+                Arg::I(kernel.1.min(gh) as i32),
+                Arg::I(kernel.2.min(gw) as i32),
+                Arg::F(1.0 / (d as f32).sqrt()),
+            ],
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    /// Needs libnvrtc only (no GPU): `pip install nvidia-cuda-nvrtc-cu12` and
-    /// point `LD_LIBRARY_PATH` at its `lib/`. Skipped when NVRTC cannot be loaded.
-    #[test]
+    // The NVRTC tests need libnvrtc only (no GPU): `pip install
+    // nvidia-cuda-nvrtc-cu12` and point `LD_LIBRARY_PATH` at its `lib/`.
+    // Skipped when NVRTC cannot be loaded.
+
     /// `LTX_PTX_OUT=<file> cargo test -p ltx-cuda dump_ptx` writes the sm_89
     /// PTX for `ptxas -v` (registers, spills, shared memory per kernel).
     #[test]

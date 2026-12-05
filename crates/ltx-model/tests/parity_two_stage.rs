@@ -106,6 +106,7 @@ fn two_stage_matches_diffusers() {
         audio: true,
         noise: Some(noise1.clone()),
         guidance: None,
+        extras: Default::default(),
     };
     let d1 = pipe.denoise(&be, &ctx, &r1, &mut Timings::default(), &mut |_, _| {}).unwrap();
     worst = worst.max(rel("stage 1 latents", &d1.latents, &get(&fx, "s1.latents").0));
@@ -126,6 +127,7 @@ fn two_stage_matches_diffusers() {
         geometry: g,
         noise: Some(noise1),
         guidance: None,
+        extras: Default::default(),
         ..r1
     };
     let stage2 = Stage2 {

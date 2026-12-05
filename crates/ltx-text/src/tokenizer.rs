@@ -30,3 +30,28 @@ impl Tokenizer {
         Ok(ids)
     }
 }
+
+impl Tokenizer {
+    /// Token ids of `text` as written (special tokens such as `<bos>` /
+    /// `<|turn>` in the text are recognised; nothing is added or trimmed):
+    /// the chat template's tokenization.
+    pub fn encode_raw(&self, text: &str) -> Result<Vec<u32>> {
+        let enc = self
+            .inner
+            .encode(text, false)
+            .map_err(|e| Error::Msg(format!("tokenize: {e}")))?;
+        Ok(enc.get_ids().to_vec())
+    }
+
+    /// `tokenizer.decode(ids, skip_special_tokens=skip_special)`.
+    pub fn decode(&self, ids: &[u32], skip_special: bool) -> Result<String> {
+        self.inner
+            .decode(ids, skip_special)
+            .map_err(|e| Error::Msg(format!("detokenize: {e}")))
+    }
+
+    /// The id of a token string (`<|image|>`), if the vocabulary has it.
+    pub fn token_id(&self, token: &str) -> Option<u32> {
+        self.inner.token_to_id(token)
+    }
+}

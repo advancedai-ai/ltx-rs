@@ -2,6 +2,10 @@
 //! the 49 hidden states of the real tokens ([`gemma`]) → the text connectors
 //! (`ltx_model::connectors`) → the DiT's video / audio context.
 
+pub mod decoder;
+pub mod enhance;
+pub mod image;
+pub mod vision;
 pub mod gemma;
 pub mod tokenizer;
 

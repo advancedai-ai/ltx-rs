@@ -287,6 +287,7 @@ pub fn write_wav_to(f: &mut impl Write, stereo: &[Vec<f32>; 2], rate: u32) -> Re
 
 /// Read a PCM WAV (8/16/24/32-bit int or 32-bit float), any channel count, as
 /// stereo at `target_rate` (linear resampling; mono is duplicated).
+#[allow(dead_code)] // the tests' round trip; callers decode bytes (`decode_wav`)
 pub fn read_wav(path: &Path, target_rate: usize) -> Result<[Vec<f32>; 2]> {
     let mut data = Vec::new();
     std::fs::File::open(path)

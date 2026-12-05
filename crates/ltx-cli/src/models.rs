@@ -12,6 +12,7 @@ use ltx_model::{
     audio_vae::{AudioVae, AudioVaeConfig},
     connectors::{Connectors, ConnectorsConfig, TextContext},
     dit::{LoadOptions, LtxDit, LtxDitConfig},
+    duration_head::{DurationHead, DurationHeadConfig},
     latent_upsampler::{LatentUpsampler, LatentUpsamplerConfig},
     pipeline::Pipeline,
     vae::{VaeConfig, VideoVae},
@@ -37,6 +38,11 @@ pub struct Text<B: Backend> {
 
 impl<B: Backend> Text<B> {
     pub fn encode(&self, be: &B, prompt: &str) -> Result<TextContext<B>> {
+        self.encode_with(be, &self.connectors, prompt)
+    }
+
+    /// [`Self::encode`] through other connectors (a LoRA-merged copy).
+    pub fn encode_with(&self, be: &B, connectors: &Connectors<B>, prompt: &str) -> Result<TextContext<B>> {
         let ids = match &self.tokenizer {
             Some(t) => t.encode(prompt, self.max_len)?,
             // Synthetic: bytes as ids in the tiny vocabulary.
@@ -48,7 +54,7 @@ impl<B: Backend> Text<B> {
                 .collect(),
         };
         let layers = self.layers.as_ref().map(|d| d as &dyn ltx_core::weights::WeightSource);
-        Ok(ltx_text::encode_ids_from(be, &self.gemma, layers, &self.connectors, &ids, self.max_len)?)
+        Ok(ltx_text::encode_ids_from(be, &self.gemma, layers, connectors, &ids, self.max_len)?)
     }
 }
 
@@ -66,15 +72,41 @@ fn json_in(d: &Path) -> Result<String> {
     std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))
 }
 
+/// The tree of the release's extra components (`duration_head/`,
+/// `prompt_enhancer/`, `processor/`, `diffusion_decoder/`,
+/// `temporal_latent_upsampler/`): `--extras-dir`, else a sibling
+/// `ltx25-extras/` of the model directory when there is one.
+pub fn extras_root(model_dir: Option<&Path>, extras_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(e) = extras_dir {
+        return Some(e.to_path_buf());
+    }
+    let sib = model_dir?.join("..").join("ltx25-extras");
+    sib.is_dir().then_some(sib)
+}
+
+/// A component's directory: `<model_dir>/<sub>` when it is there, else
+/// `<extras>/<sub>` ([`extras_root`]) when that is; `None` when neither is.
+pub fn component_dir(model_dir: Option<&Path>, extras_dir: Option<&Path>, sub: &str) -> Option<PathBuf> {
+    if let Some(p) = model_dir.map(|m| m.join(sub)).filter(|p| p.is_dir()) {
+        return Some(p);
+    }
+    extras_root(model_dir, extras_dir).map(|e| e.join(sub)).filter(|p| p.is_dir())
+}
+
 pub struct Loaded<B: Backend> {
     pub pipeline: Pipeline<B>,
     pub text: Text<B>,
     /// `latent_upsampler/` (the two-stage recipe), when asked for.
     pub upsampler: Option<LatentUpsampler<B>>,
+    /// `duration_head/` when the checkpoint has one (LTX-2.5): picks the
+    /// frame count when none is given.
+    pub duration: Option<DurationHead<B>>,
 }
 
 pub struct LoadArgs {
     pub model_dir: Option<PathBuf>,
+    /// `--extras-dir` ([`extras_root`]).
+    pub extras_dir: Option<PathBuf>,
     pub synthetic: bool,
     pub quant: WeightQuant,
     pub audio: bool,
@@ -85,6 +117,50 @@ pub struct LoadArgs {
     /// The DiT's directory (`config.json` + weights) instead of
     /// `<model_dir>/transformer`, e.g. `<model_dir>/transformer_full`.
     pub transformer_dir: Option<PathBuf>,
+    /// LoRAs merged into the DiT and the text connectors at load (LTX
+    /// original-format or Diffusers PEFT files) at their strengths.
+    pub lora: Vec<(PathBuf, f32)>,
+}
+
+/// The `component` halves of `--lora` files.
+fn adapters(lora: &[(PathBuf, f32)], component: &str) -> Result<Vec<ltx_core::lora::Adapter>> {
+    let mut out = Vec::new();
+    for (p, s) in lora {
+        let original = SafetensorsDir::open(p)
+            .with_context(|| format!("LoRA {}", p.display()))?
+            .names()
+            .any(|n| ltx_core::lora::ltx_original_to_diffusers(n).is_some());
+        let a = match (original, component) {
+            (true, _) => ltx_core::lora::Adapter::open_ltx_file(p, component, *s),
+            // A Diffusers / PEFT file (`transformer.…`): the DiT half only.
+            (false, "transformer") => ltx_core::lora::Adapter::open_with(p, None, None, *s),
+            (false, _) => continue,
+        }
+        .with_context(|| format!("LoRA {}", p.display()))?;
+        if !a.is_empty() {
+            out.push(a);
+        }
+    }
+    Ok(out)
+}
+
+/// `src` with `adapters` merged in, checking every LoRA module was used.
+fn with_lora<T>(
+    src: &dyn ltx_core::weights::WeightSource,
+    adapters: &[ltx_core::lora::Adapter],
+    what: &str,
+    load: impl FnOnce(&dyn ltx_core::weights::WeightSource) -> ltx_core::Result<T>,
+) -> Result<T> {
+    if adapters.is_empty() {
+        return Ok(load(src)?);
+    }
+    let m = ltx_core::lora::Merged::new(src, adapters);
+    let out = load(&m)?;
+    let unused = m.unused();
+    if !unused.is_empty() {
+        bail!("{what}: {} LoRA modules match nothing, first `{}`", unused.len(), unused[0]);
+    }
+    Ok(out)
 }
 
 pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
@@ -93,7 +169,10 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             bail!("--transformer-dir loads real weights; --synthetic has none");
         }
         let s = Synthetic { seed: 7 };
-        let dit = LtxDit::load(be, LtxDitConfig::tiny(), &s, &LoadOptions { quant: a.quant })?;
+        let (dl, cl) = (adapters(&a.lora, "transformer")?, adapters(&a.lora, "connectors")?);
+        let dit = with_lora(&s, &dl, "transformer", |w| {
+            LtxDit::load(be, LtxDitConfig::tiny(), w, &LoadOptions { quant: a.quant })
+        })?;
         let vae = VideoVae::load(be, VaeConfig::tiny(), &s, a.encoder, true)?;
         let (audio_vae, vocoder) = if a.audio {
             (
@@ -104,13 +183,14 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             (None, None)
         };
         let gemma = Gemma::load(be, &s, GemmaConfig::tiny(), WeightQuant::Native, true)?;
-        let connectors = Connectors::load(be, &s, ConnectorsConfig::tiny())?;
+        let connectors = with_lora(&s, &cl, "connectors", |w| Connectors::load(be, w, ConnectorsConfig::tiny()))?;
         let upsampler = match a.upsampler {
             true => Some(LatentUpsampler::load(be, LatentUpsamplerConfig::tiny(), &s)?),
             false => None,
         };
         return Ok(Loaded {
             upsampler,
+            duration: None,
             pipeline: Pipeline {
                 dit,
                 vae,
@@ -131,11 +211,13 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
     };
     let t0 = std::time::Instant::now();
     let tdir = a.transformer_dir.clone().unwrap_or_else(|| root.join("transformer"));
-    let dit = LtxDit::load(
-        be,
-        LtxDitConfig::from_json(&json_in(&tdir)?)?,
+    let (dl, cl) = (adapters(&a.lora, "transformer")?, adapters(&a.lora, "connectors")?);
+    let dit_cfg = LtxDitConfig::from_json(&json_in(&tdir)?)?;
+    let dit = with_lora(
         &SafetensorsDir::open(&tdir).with_context(|| format!("open {}", tdir.display()))?,
-        &LoadOptions { quant: a.quant },
+        &dl,
+        "transformer",
+        |w| LtxDit::load(be, dit_cfg, w, &LoadOptions { quant: a.quant }),
     )?;
     eprintln!("transformer ({}) loaded in {:.1}s", tdir.display(), t0.elapsed().as_secs_f64());
     let vae = VideoVae::load(
@@ -177,7 +259,9 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         be.memory_free().map_or("unknown".into(), |f| format!("{:.1} GB", f as f64 / 1e9))
     );
     let gemma = Gemma::open(be, &te, GemmaConfig::ltx25(), WeightQuant::Native, resident)?;
-    let connectors = Connectors::load(be, &dir(root, "connectors")?, ConnectorsConfig::ltx25())?;
+    let connectors = with_lora(&dir(root, "connectors")?, &cl, "connectors", |w| {
+        Connectors::load(be, w, ConnectorsConfig::ltx25())
+    })?;
     let upsampler = match a.upsampler {
         true => {
             let cfg: serde_json::Value = serde_json::from_str(&json(root, "latent_upsampler")?)
@@ -190,11 +274,20 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
         }
         false => None,
     };
+    let duration = match component_dir(Some(root), a.extras_dir.as_deref(), "duration_head") {
+        Some(d) => {
+            let cfg: serde_json::Value = serde_json::from_str(&json_in(&d)?).context("duration_head/config.json")?;
+            let src = SafetensorsDir::open(&d).with_context(|| format!("open {}", d.display()))?;
+            Some(DurationHead::load(be, &src, DurationHeadConfig::from_json(&cfg)?)?)
+        }
+        None => None,
+    };
     let tok = root.join("tokenizer").join("tokenizer.json");
     let tokenizer = Tokenizer::from_file(&tok).with_context(|| format!("tokenizer {}", tok.display()))?;
     eprintln!("all components loaded in {:.1}s", t0.elapsed().as_secs_f64());
     Ok(Loaded {
         upsampler,
+        duration,
         pipeline: Pipeline {
             dit,
             vae,
@@ -209,4 +302,91 @@ pub fn load<B: Backend>(be: &B, a: &LoadArgs) -> Result<Loaded<B>> {
             max_len: MAX_TEXT,
         },
     })
+}
+
+/// A second DiT (and, when the adapters have a connectors half, second
+/// connectors) with `lora` merged: the DFR detailing pass's model, beside
+/// the plain DiT the other passes run.
+pub fn load_detailer<B: Backend>(
+    be: &B,
+    a: &LoadArgs,
+    lora: &[(PathBuf, f32)],
+) -> Result<(LtxDit<B>, Option<Connectors<B>>)> {
+    let (dl, cl) = (adapters(lora, "transformer")?, adapters(lora, "connectors")?);
+    if dl.is_empty() {
+        bail!("--lora: no transformer modules in {:?}", lora.iter().map(|(p, _)| p).collect::<Vec<_>>());
+    }
+    let opts = LoadOptions { quant: a.quant };
+    if a.synthetic {
+        let s = Synthetic { seed: 7 };
+        let dit = with_lora(&s, &dl, "transformer", |w| LtxDit::load(be, LtxDitConfig::tiny(), w, &opts))?;
+        let conn = match cl.is_empty() {
+            true => None,
+            false => Some(with_lora(&s, &cl, "connectors", |w| Connectors::load(be, w, ConnectorsConfig::tiny()))?),
+        };
+        return Ok((dit, conn));
+    }
+    let root = a.model_dir.as_deref().context("--model-dir")?;
+    let tdir = a.transformer_dir.clone().unwrap_or_else(|| root.join("transformer"));
+    let cfg = LtxDitConfig::from_json(&json_in(&tdir)?)?;
+    let src = SafetensorsDir::open(&tdir).with_context(|| format!("open {}", tdir.display()))?;
+    let dit = with_lora(&src, &dl, "transformer", |w| LtxDit::load(be, cfg, w, &opts))?;
+    let conn = match cl.is_empty() {
+        true => None,
+        false => Some(with_lora(&dir(root, "connectors")?, &cl, "connectors", |w| {
+            Connectors::load(be, w, ConnectorsConfig::ltx25())
+        })?),
+    };
+    Ok((dit, conn))
+}
+
+/// The ×2 temporal latent upsampler (`temporal_latent_upsampler/`, under
+/// the model directory or the extras tree; the tiny temporal config on
+/// synthetic weights).
+pub fn load_temporal_upsampler<B: Backend>(be: &B, a: &LoadArgs) -> Result<LatentUpsampler<B>> {
+    if a.synthetic {
+        let cfg = LatentUpsamplerConfig::tiny_with(ltx_model::latent_upsampler::UpsampleMode::Temporal, 3);
+        return Ok(LatentUpsampler::load(be, cfg, &Synthetic { seed: 13 })?);
+    }
+    let Some(d) = component_dir(a.model_dir.as_deref(), a.extras_dir.as_deref(), "temporal_latent_upsampler") else {
+        bail!(
+            "no temporal_latent_upsampler/ under --model-dir or the extras tree (--extras-dir, default <model-dir>/../ltx25-extras)"
+        );
+    };
+    let cfg: serde_json::Value =
+        serde_json::from_str(&json_in(&d)?).context("temporal_latent_upsampler/config.json")?;
+    let cfg = LatentUpsamplerConfig::from_json(&cfg)?;
+    if cfg.mode != ltx_model::latent_upsampler::UpsampleMode::Temporal {
+        bail!("{}: not a temporal ×2 upsampler ({:?})", d.display(), cfg.mode);
+    }
+    let src = SafetensorsDir::open(&d).with_context(|| format!("open {}", d.display()))?;
+    eprintln!("temporal latent upsampler: {}", d.display());
+    Ok(LatentUpsampler::load(be, cfg, &src)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn components_fall_back_to_the_sibling_extras_tree() {
+        let d = std::env::temp_dir().join(format!("ltx-extras-{}", std::process::id()));
+        let (model, extras) = (d.join("ltx25"), d.join("ltx25-extras"));
+        std::fs::create_dir_all(model.join("duration_head")).unwrap();
+        std::fs::create_dir_all(extras.join("duration_head")).unwrap();
+        std::fs::create_dir_all(extras.join("temporal_latent_upsampler")).unwrap();
+        let other = d.join("other");
+        std::fs::create_dir_all(other.join("prompt_enhancer")).unwrap();
+        // The model directory first, then the sibling tree.
+        assert_eq!(component_dir(Some(&model), None, "duration_head"), Some(model.join("duration_head")));
+        assert_eq!(
+            component_dir(Some(&model), None, "temporal_latent_upsampler"),
+            Some(model.join("..").join("ltx25-extras").join("temporal_latent_upsampler"))
+        );
+        assert_eq!(component_dir(Some(&model), None, "prompt_enhancer"), None);
+        // An explicit --extras-dir replaces the sibling.
+        assert_eq!(component_dir(Some(&model), Some(&other), "prompt_enhancer"), Some(other.join("prompt_enhancer")));
+        assert_eq!(component_dir(Some(&model), Some(&other), "temporal_latent_upsampler"), None);
+        std::fs::remove_dir_all(&d).ok();
+    }
 }
