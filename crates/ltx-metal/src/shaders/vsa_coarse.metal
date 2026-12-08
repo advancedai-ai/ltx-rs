@@ -9,7 +9,7 @@ struct P { uint heads; uint d; uint nb; uint nprefix; uint nregions; float scale
 
 constant uint MAXNB = 4096u;
 
-// Float → u32 with the same order.
+// Float → uint with the same order.
 inline uint okey(float x) {
     uint b = as_type<uint>(x);
     return ((b & 0x80000000u) != 0u) ? ~b : (b | 0x80000000u);

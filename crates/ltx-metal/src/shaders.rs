@@ -51,15 +51,18 @@ pub(crate) const ATTN_GROUPED: &str = include_str!("shaders/attn_grouped.metal")
 pub(crate) const TONE_MAP: &str = include_str!("shaders/tone_map.metal");
 pub(crate) const NEIGHBORHOOD_ATTN: &str = include_str!("shaders/neighborhood_attn.metal");
 
-/// f16 pairs packed in u32 (`as_type<half2>`, no half math needed) or plain f32.
+/// f16 pairs packed in uint words (`as_type<half2>`, no half math needed) or plain float.
 pub(crate) fn weight_src(src: &str, f16: bool) -> String {
     if f16 {
-        src.replace("{W_TYPE}", "u32").replace(
+        src.replace("{W_TYPE}", "uint").replace(
             "{W_LOAD}",
             "half2 v = as_type<half2>(w[i >> 1u]); return float((i & 1u) == 1u ? v.y : v.x);",
         )
     } else {
-        src.replace("{W_TYPE}", "f32")
+        // NOTE: MSL has no `f32` type (nor `u32`); the WGSL spellings must
+        // not leak into the generated source — the NoMac gate failed on
+        // exactly this (`unknown type name 'u32'`, linear3_f16).
+        src.replace("{W_TYPE}", "float")
             .replace("{W_LOAD}", "return w[i];")
     }
 }
@@ -67,7 +70,7 @@ pub(crate) fn weight_src(src: &str, f16: bool) -> String {
 /// GEMM reading int8 codes packed 4 per word, scaled per group (`grp`
 /// columns per scale, `wscale` at binding 5).
 pub(crate) fn q8_src(src: &str) -> String {
-    src.replace("{W_TYPE}", "u32").replace(
+    src.replace("{W_TYPE}", "uint").replace(
         "{W_LOAD}",
         "uint b = (w[i >> 2u] >> ((i & 3u) * 8u)) << 24u; return float(as_type<int>(b) >> 24) * wscale[i / grp];",
     )
@@ -76,8 +79,76 @@ pub(crate) fn q8_src(src: &str) -> String {
 /// The 4-bit twin: 8 codes per word, `(q − zero) · scale` per group with
 /// (scale, zero) pairs interleaved in `wscale` at binding 5.
 pub(crate) fn q4_src(src: &str) -> String {
-    src.replace("{W_TYPE}", "u32").replace(
+    src.replace("{W_TYPE}", "uint").replace(
         "{W_LOAD}",
         "float c = float((w[i >> 3u] >> ((i & 7u) * 4u)) & 15u); float2 g = float2(wscale[2u * (i / grp)], wscale[2u * (i / grp) + 1u]); return (c - g.y) * g.x;",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rust / WGSL-style type spellings that are not MSL types. MSL wants
+    /// `uint` / `int` / `float` (plus `half`, `ushort`, `ulong`); `u32`,
+    /// `f32`, … are hard errors from the Metal compiler — which is why the
+    /// first NoMac gate failed (`unknown type name 'u32'`, linear3_f16).
+    const FORBIDDEN_MSL_TYPES: &[&str] = &[
+        "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "f32", "f64", "usize", "isize",
+    ];
+
+    /// True if `src` contains a forbidden type spelling as a whole word.
+    /// Word-boundary split, so `uint`, `float2`, `1u`, `half2` do not trip it.
+    fn has_forbidden_msl_type(src: &str) -> bool {
+        src.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|tok| FORBIDDEN_MSL_TYPES.contains(&tok))
+    }
+
+    const TEMPLATE: &str = "float load_w(device const {W_TYPE}* w, device const float* wscale, uint grp, uint i) { {W_LOAD} }";
+
+    #[test]
+    fn templated_weight_loaders_use_msl_types() {
+        for (name, out) in [
+            ("f16", weight_src(TEMPLATE, true)),
+            ("f32", weight_src(TEMPLATE, false)),
+            ("q8", q8_src(TEMPLATE)),
+            ("q4", q4_src(TEMPLATE)),
+        ] {
+            assert!(
+                !out.contains("{W_TYPE}"),
+                "{name}: unsubstituted {{W_TYPE}}"
+            );
+            assert!(
+                !out.contains("{W_LOAD}"),
+                "{name}: unsubstituted {{W_LOAD}}"
+            );
+            assert!(
+                !has_forbidden_msl_type(&out),
+                "{name}: forbidden MSL type in generated source:\n{out}"
+            );
+        }
+        assert!(weight_src(TEMPLATE, true).contains("device const uint* w"));
+        assert!(weight_src(TEMPLATE, false).contains("device const float* w"));
+        assert!(q8_src(TEMPLATE).contains("device const uint* w"));
+        assert!(q4_src(TEMPLATE).contains("device const uint* w"));
+    }
+
+    #[test]
+    fn forbidden_msl_type_detector_catches_the_old_bug() {
+        // The exact spelling that killed the first NoMac gate.
+        assert!(has_forbidden_msl_type(
+            "float load_w(device const u32* w, uint i)"
+        ));
+        assert!(has_forbidden_msl_type("device const f32* w"));
+        // ... and the fixed spellings pass.
+        assert!(!has_forbidden_msl_type(
+            "float load_w(device const uint* w, uint i)"
+        ));
+        assert!(!has_forbidden_msl_type(
+            "float load_w(device const float* w, uint i)"
+        ));
+        assert!(!has_forbidden_msl_type(
+            "uint b = as_type<uint>(x); float2 g;"
+        ));
+    }
 }

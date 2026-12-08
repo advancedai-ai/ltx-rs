@@ -1,6 +1,6 @@
 // Shared by every Metal kernel. `{W_TYPE}` / `{W_LOAD}` are filled per weight
 // storage by `shaders.rs`, exactly as the WGSL `{W_TYPE}` / `{W_LOAD}` are:
-// f16 pairs packed in u32 (`as_type<half2>`, no half math needed), int8 /
+// f16 pairs packed in uint (`as_type<half2>`, no half math needed), int8 /
 // 4-bit codes with per-group scales, or plain f32. The scales buffer is
 // always bound (index 5 in the GEMM / conv weight kernels); the f16 / f32
 // loaders ignore it.
