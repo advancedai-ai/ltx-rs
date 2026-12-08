@@ -16,3 +16,23 @@ R2 credentials: `CLOUDFLARE_API_KEY` plus `CLOUDFLARE_ACCOUNT_ID` /
 
 The binary lands at `/w/ltx`, the tree at `/w/ltx25`. A command ends the
 pod with `terminate`; `LTX_POD_HOURS` (default 4) is the backstop.
+
+Without the volume, name the trees for R2 and pass `-` for the volume and
+the data centre (no `dataCenterId`: any data centre with stock):
+
+    LTX_R2="ltx25:transformer,text_encoder,connectors,vae,audio_vae,vocoder,tokenizer,model_index.json ltx25-extras" \
+      python3 scripts/runpod/make_boot.py ltx-bin > start.txt
+    python3 scripts/runpod/pod.py "NVIDIA RTX PRO 6000 Blackwell Server Edition" - - ltx-rs start.txt 250
+
+`make_boot.py` lists `fv-weights/weights/<TREE>/<REV>/`, presigns every
+object for 8 h and puts the plan (`URL SIZE /w/<TREE>/<path>`) into the
+boot script; the boot fetches it with weights-rs's `weights plan -j 32`
+(its release binary, or `<run>/bin/weights` when uploaded; any failure
+falls back to curl per file, skipping files already at their size) before
+READY and logs the size and seconds. `TREE@REV` pins a revision; without
+it the revision folder with the newest object is taken (a folder that only
+wraps one more folder is a nested tree: `ltx25/text_encoder_fp8`).
+`TREE:SUB,…` keeps only those top-level entries. With `/workspace/weights`
+mounted the boot uses the volume as above and ignores `LTX_R2`.
+`make_boot.py … --dry-run` writes `/tmp/ltx-runpod-boot.sh` and prints the
+plan's keys and paths without uploading anything.

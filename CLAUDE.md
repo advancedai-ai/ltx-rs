@@ -201,7 +201,12 @@ State and invariants only; the reasoning is in `docs/design.md`.
   power limit) recorded under `docs/runs/`.
 - Weights live in R2 (`fv-weights`) / the EU volume per fastvideo-rs's
   rules (add-only, sha256-verified); large downloads need the owner's
-  approval.
+  approval. A RunPod pod without the volume (`scripts/runpod/pod.py GPU - -
+  …`: no volume, any data centre) fetches the `LTX_R2="TREE[@REV][:SUB,…]
+  …"` trees from `fv-weights/weights/<TREE>/` (the newest revision folder
+  unless pinned) onto `/w/<TREE>` with weights-rs's `weights plan -j 32`
+  before READY, curl per file if that fails; with `/workspace/weights`
+  mounted the boot uses the volume (`scripts/runpod/README.md`).
 - Tests: `cargo test --workspace` (WebGPU on lavapipe:
   `mesa-vulkan-drivers`, `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`,
   `LTX_ALLOW_SOFTWARE=1`); the CUDA compile test needs libnvrtc on
