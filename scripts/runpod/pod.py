@@ -4,8 +4,10 @@ sandbox, so this is the path `rp.py create` cannot take there.
 
     pod.py GPU_TYPE DC VOLUME NAME START_FILE [DISK_GB] [TRIES]
       GPU_TYPE  e.g. "NVIDIA RTX PRO 6000 Blackwell Server Edition"
-      DC        e.g. EU-RO-1
-      VOLUME    network volume id, or - for none (mounted at /workspace)
+      DC        e.g. EU-RO-1, or - for none: RunPod places the pod in any data
+                centre with stock (with a volume, give the volume's data centre)
+      VOLUME    network volume id (mounted at /workspace), or - for none: the
+                boot then fetches the LTX_R2 trees from R2 (make_boot.py)
       START_FILE  the boot command (make_boot.py's output)
       DISK_GB   container disk (default 300); TRIES (default 90, one a minute)
 
@@ -30,8 +32,9 @@ tries = int(sys.argv[7]) if len(sys.argv) > 7 else 90
 start = open(start_file).read().strip()
 s = json.dumps
 volume = f'networkVolumeId: {s(vol)}, volumeMountPath: "/workspace",' if vol != "-" else ""
+where = f"dataCenterId: {s(dc)}," if dc != "-" else ""
 q = f"""mutation {{ podFindAndDeployOnDemand(input: {{
-  cloudType: SECURE, gpuCount: 1, gpuTypeId: {s(gpu)}, dataCenterId: {s(dc)},
+  cloudType: SECURE, gpuCount: 1, gpuTypeId: {s(gpu)}, {where}
   name: {s(name)}, imageName: "nvidia/cuda:12.8.1-runtime-ubuntu24.04",
   dockerArgs: {s("bash -c " + shlex.quote(start))}, containerDiskInGb: {disk}, volumeInGb: 0, ports: "",
   {volume}
