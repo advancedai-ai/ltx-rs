@@ -61,7 +61,10 @@ permissions:
 
 jobs:
   metal-generate:
-    runs-on: macos-15
+    # WarpBuild macOS runner: 270 GB SSD (vs 14 GB free on macos-15) — the disk
+    # headroom is the point, for a future real-weights run. Requires the
+    # WarpBuild GitHub App installed on this repo; do not dispatch until it is.
+    runs-on: warp-macos-15-arm64-12x
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
