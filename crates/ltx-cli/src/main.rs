@@ -1,4 +1,4 @@
-//! `ltx`: LTX-2.5 on CPU, WebGPU or CUDA.
+//! `ltx`: LTX-2.5 on CPU, WebGPU, Metal or CUDA.
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -23,7 +23,7 @@ mod run;
 #[derive(Parser)]
 #[command(
     name = "ltx",
-    about = "LTX-2.5 video + audio generation on CPU, WebGPU or CUDA"
+    about = "LTX-2.5 video + audio generation on CPU, WebGPU, Metal or CUDA"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -32,10 +32,11 @@ struct Cli {
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Debug)]
 pub(crate) enum BackendKind {
-    /// CUDA when built in and a device is present, else WebGPU, else the CPU.
+    /// CUDA when built in and a device is present, else Metal, else WebGPU, else the CPU.
     Auto,
     Cpu,
     Wgpu,
+    Metal,
     Cuda,
 }
 
@@ -236,6 +237,17 @@ macro_rules! with_backend {
                     bail!("built without WebGPU: cargo build --release --features wgpu")
                 }
             }
+            BackendKind::Metal => {
+                #[cfg(feature = "metal")]
+                {
+                    let $be = ltx_metal::Metal::new().map_err(|e| anyhow!("{e}"))?;
+                    $body
+                }
+                #[cfg(not(feature = "metal"))]
+                {
+                    bail!("built without Metal: cargo build --release --features metal")
+                }
+            }
             BackendKind::Cuda => {
                 #[cfg(any(feature = "cuda", feature = "cuda-13"))]
                 {
@@ -260,7 +272,7 @@ fn allow_software() -> bool {
 }
 
 /// `auto`: the first backend that initialises of CUDA (if built in),
-/// WebGPU (if built in), the CPU.
+/// Metal (if built in), WebGPU (if built in), the CPU.
 fn resolve(kind: BackendKind) -> BackendKind {
     if kind != BackendKind::Auto {
         return kind;
@@ -268,6 +280,10 @@ fn resolve(kind: BackendKind) -> BackendKind {
     #[cfg(any(feature = "cuda", feature = "cuda-13"))]
     if ltx_cuda::Cuda::new(0).is_ok() {
         return BackendKind::Cuda;
+    }
+    #[cfg(feature = "metal")]
+    if ltx_metal::Metal::new().is_ok() {
+        return BackendKind::Metal;
     }
     #[cfg(feature = "wgpu")]
     if ltx_wgpu::Wgpu::new().is_ok_and(|w| !w.is_software() || allow_software()) {
@@ -284,10 +300,11 @@ fn check<B: Backend>(
 ) -> Result<()> {
     println!("{}", be.name());
     // bf16 activations on CUDA: ~3 significant digits per op; f16 weight
-    // storage on WebGPU: ~3 digits in the partial sums.
+    // storage on WebGPU / Metal: ~3 digits in the partial sums.
     let tol = match kind {
         BackendKind::Cuda => 3e-2,
         BackendKind::Wgpu => 1e-2,
+        BackendKind::Metal => 1e-2,
         _ => 2e-3,
     };
     let res = if ops_only {

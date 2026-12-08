@@ -12,12 +12,14 @@ ltx-cuda = { version = "0.1.0", path = "../ltx-cuda", optional = true, default-f
 ltx-model = { version = "0.1.0", path = "../ltx-model" }
 ltx-text = { version = "0.1.0", path = "../ltx-text" }
 ltx-wgpu = { version = "0.1.0", path = "../ltx-wgpu", optional = true }
+ltx-metal = { version = "0.1.0", path = "../ltx-metal", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde_json = "1.0.154"
 
 [features]
-default = ["wgpu"]
+default = ["wgpu", "metal"]
 wgpu = ["dep:ltx-wgpu"]
+metal = ["dep:ltx-metal"]
 # `cuda` binds cudarc to CUDA 12.8, `cuda-13` to CUDA 13; the libraries are
 # loaded at run time either way (as in h3-rs).
 cuda = ["dep:ltx-cuda", "ltx-cuda/cuda-12"]
