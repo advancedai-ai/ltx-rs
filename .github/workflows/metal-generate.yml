@@ -1,0 +1,109 @@
+# Metal generate on GitHub-hosted macOS (Apple Silicon, real Metal GPU)
+#
+# What this does: builds `ltx-cli` with the native Metal backend and runs
+# the real hardware gate (`ltx check --backend metal`, 214 checks) plus a
+# synthetic end-to-end generate, uploading the clip as an artifact.
+#
+# What it does NOT do: generate from real LTX-2.5 weights. That is not
+# possible on a GitHub-hosted macos-15 runner, verified 2026-12-08:
+#
+#   * The runner has 14 GB of free SSD and 7 GB of RAM.
+#   * The smallest real-weights generate needs, from R2 `fv-weights`
+#     (tree `weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/`,
+#     sha256 manifest `manifests/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc.json`):
+#       transformer/ (indexed shard set, loader ignores the duplicate set)  ~38 GB
+#       text_encoder/ (Gemma, bf16, 5 shards)                              ~23.9 GB
+#       connectors/ (indexed shards; loader ignores the duplicate file)     ~6.3 GB
+#       vae/                                                                 ~1.5 GB
+#       audio_vae/ + vocoder/ + tokenizer/                                  ~0.4 GB
+#     Total ~70 GB on disk (or ~59 GB with the fp8 text encoder,
+#     `weights/ltx25/text_encoder_fp8/eu-20261011/model.safetensors`,
+#     12.9 GB, instead of the bf16 one). `--weights int4/mxfp8` quantize
+#     at load and do not shrink the download: the bf16 files are still
+#     needed, and no quantized DiT checkpoint exists in R2.
+#   * There is also no public URL to download from: the bucket has no
+#     custom domains and its managed r2.dev domain is disabled, and the
+#     repo has no R2 credential secret. Downloads need presigned S3 URLs
+#     (`scripts/r2/rr.py presign-get`), which need a Cloudflare token.
+#
+# So a real-weights generate needs a bigger machine (a self-hosted Mac, a
+# NoMac cloud Mac, or a RunPod GPU pod as in `scripts/runpod/`), not this
+# runner. The `weights: r2` input below fails fast with that explanation
+# instead of downloading 70 GB onto a 14 GB disk and dying mid-way.
+# If the setup ever changes (public R2 URL or a larger runner), wire the
+# download into the `real-weights` step and drop the fail-fast.
+
+name: metal-generate
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Prompt for the clip"
+        required: false
+        default: "a fox in a meadow"
+        type: string
+      weights:
+        description: "Weights: synthetic (fits) or r2 (real LTX-2.5 — see header; fails fast)"
+        required: false
+        default: "synthetic"
+        type: choice
+        options:
+          - synthetic
+          - r2
+
+concurrency:
+  group: metal-generate-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  metal-generate:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Runner identity and disk
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          sw_vers
+          df -h .
+
+      - name: Real weights are not possible on this runner (fail fast)
+        if: inputs.weights == 'r2'
+        run: |
+          echo 'Real LTX-2.5 weights need ~70 GB on disk (DiT ~38 GB + text encoder ~24 GB + connectors ~6 GB + VAE/audio ~2 GB); this runner has 14 GB free and 7 GB RAM.'
+          echo 'The fv-weights R2 bucket is private (managed r2.dev disabled, no custom domain, no repo secret), so there is no public URL to download from either.'
+          echo 'Run a real-weights generate on a NoMac cloud Mac or a RunPod GPU pod (see scripts/runpod/) instead.'
+          exit 1
+
+      - name: Build ltx-cli with Metal
+        run: cargo build --release -p ltx-cli --features metal --locked
+
+      - name: Disk after build (diagnosable if the generate runs out of room)
+        run: df -h .
+
+      - name: Metal conformance check (real gate, 214 checks)
+        run: ./target/release/ltx check --backend metal
+
+      - name: Synthetic generate on Metal
+        run: |
+          ./target/release/ltx generate \
+            --prompt "${{ inputs.prompt }}" \
+            --synthetic --backend metal --out out
+          ls -la out.y4m out.wav
+
+      - name: Upload clip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx-metal-synthetic-clip
+          path: |
+            out.y4m
+            out.wav
+          if-no-files-found: error
