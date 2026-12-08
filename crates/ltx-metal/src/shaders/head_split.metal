@@ -31,7 +31,7 @@ kernel void main_(constant P& p [[buffer(0)]],
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    uint half = p.rot / 2u;
+    uint rot_half = p.rot / 2u;
     for (uint j = t; j < width; j += 256u) {
         uint hh = j / p.hd;
         uint c = j % p.hd;
@@ -44,15 +44,15 @@ kernel void main_(constant P& p [[buffer(0)]],
             // rotate-half: channel c pairs with c + half (or c − half).
             uint partner_c;
             uint ang;
-            if (c < half) { partner_c = c + half; ang = c; } else { partner_c = c - half; ang = c - half; }
+            if (c < rot_half) { partner_c = c + rot_half; ang = c; } else { partner_c = c - rot_half; ang = c - rot_half; }
             float y = src[base + hh * p.hd + partner_c];
             if (p.has_norm != 0u) {
                 y = y * inv[hh];
                 if (p.has_w != 0u) { y = y * nw[partner_c]; }
             }
-            float co = cs[g * half + ang];
-            float si = sn[g * half + ang];
-            if (c < half) { x = x * co - y * si; } else { x = x * co + y * si; }
+            float co = cs[g * rot_half + ang];
+            float si = sn[g * rot_half + ang];
+            if (c < rot_half) { x = x * co - y * si; } else { x = x * co + y * si; }
         }
         out[(hh * p.rows_total + g) * p.hd + c] = x;
     }

@@ -19,7 +19,7 @@ kernel void main_(constant P& p [[buffer(0)]],
     uint width = p.heads * p.hd;
     uint base = r * p.stride + p.col_off;
     uint g = r + p.row0;
-    uint half = p.rot / 2u;
+    uint rot_half = p.rot / 2u;
     for (uint j = lid.x; j < width; j += 256u) {
         uint hh = j / p.hd;
         uint c = j % p.hd;
@@ -27,12 +27,12 @@ kernel void main_(constant P& p [[buffer(0)]],
         if (c < p.rot) {
             uint partner_c;
             uint ang;
-            if (c < half) { partner_c = c + half; ang = c; } else { partner_c = c - half; ang = c - half; }
+            if (c < rot_half) { partner_c = c + rot_half; ang = c; } else { partner_c = c - rot_half; ang = c - rot_half; }
             float y = src[base + hh * p.hd + partner_c];
-            uint t = (g * p.heads + hh) * half + ang;
+            uint t = (g * p.heads + hh) * rot_half + ang;
             float co = cs[t];
             float si = sn[t];
-            if (c < half) { x = x * co - y * si; } else { x = x * co + y * si; }
+            if (c < rot_half) { x = x * co - y * si; } else { x = x * co + y * si; }
         }
         out[(hh * p.rows_total + g) * p.hd + c] = x;
     }

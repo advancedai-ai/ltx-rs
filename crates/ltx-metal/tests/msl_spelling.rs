@@ -15,6 +15,54 @@ const FORBIDDEN_MSL_TYPES: &[&str] = &[
     "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "f32", "f64", "usize", "isize",
 ];
 
+// MSL type names are reserved words: they cannot be used as variable
+// names. The second NoMac gate failed on exactly this (`uint half = ...`
+// in head_split.metal — `half` is a type, so the compiler read it as a
+// second type-name specifier). Same for `float`, `int`, `uint`, `bool`,
+// `char`, `short`, `long`, `double`, `void` and the vector forms.
+const MSL_TYPE_KEYWORDS: &[&str] = &[
+    "uint", "int", "float", "bool", "char", "short", "long", "double", "void", "half", "uchar",
+    "ushort", "ulong",
+];
+
+const RESERVED_MSL_NAMES: &[&str] = &[
+    "half", "half2", "half3", "half4", "float", "float2", "float3", "float4", "int", "int2",
+    "int3", "int4", "uint", "uint2", "uint3", "uint4", "bool", "bool2", "bool3", "bool4", "char",
+    "short", "long", "double", "void",
+];
+
+fn has_reserved_msl_identifier(code: &str) -> bool {
+    // Find `<type> <reserved-name>` declarations, e.g. `uint half = ...`.
+    // The name must be followed by `=`, `;`, `[` or `,` — that excludes
+    // casts like `as_type<float>(uint(e) << 23)`, where the type is
+    // followed by `(`.
+    let words: Vec<(usize, usize, &str)> = {
+        let mut out = Vec::new();
+        let mut start: Option<usize> = None;
+        for (i, c) in code.char_indices() {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            } else if let Some(s) = start.take() {
+                out.push((s, i, &code[s..i]));
+            }
+        }
+        if let Some(s) = start {
+            out.push((s, code.len(), &code[s..]));
+        }
+        out
+    };
+    words.windows(2).any(|w| {
+        MSL_TYPE_KEYWORDS.contains(&w[0].2)
+            && RESERVED_MSL_NAMES.contains(&w[1].2)
+            && matches!(
+                code[w[1].1..].chars().find(|c| !c.is_whitespace()),
+                Some('=') | Some(';') | Some('[') | Some(',')
+            )
+    })
+}
+
 fn has_forbidden_msl_type(src: &str) -> bool {
     src.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .any(|tok| FORBIDDEN_MSL_TYPES.contains(&tok))
@@ -48,6 +96,44 @@ fn metal_sources_use_msl_types_only() {
     assert!(
         bad.is_empty(),
         "forbidden Rust/WGSL type spelling in MSL source (MSL wants uint/float/int):\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn metal_sources_use_no_reserved_msl_names() {
+    // Guard against the second NoMac failure: `uint half = p.rot / 2u;`
+    // in head_split.metal (and the same in head_split_rope_heads.metal).
+    assert!(has_reserved_msl_identifier("uint half = p.rot / 2u;"));
+    assert!(!has_reserved_msl_identifier("uint rot_half = p.rot / 2u;"));
+    assert!(!has_reserved_msl_identifier(
+        "float co = cs[g * rot_half + ang];"
+    ));
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+    let mut files = 0;
+    let mut bad = Vec::new();
+    let mut entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+        .map(|e| e.expect("dir entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "metal"))
+        .collect();
+    entries.sort();
+    for path in entries {
+        files += 1;
+        let src = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        for (i, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if has_reserved_msl_identifier(code) {
+                bad.push(format!("{}:{}: {line}", path.display(), i + 1));
+            }
+        }
+    }
+    assert!(files >= 35, "expected ≥35 .metal files, found {files}");
+    assert!(
+        bad.is_empty(),
+        "reserved MSL type name used as an identifier (rename the variable):\n{}",
         bad.join("\n")
     );
 }
