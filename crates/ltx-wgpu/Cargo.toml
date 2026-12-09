@@ -1,11 +1,11 @@
 [package]
 name = "ltx-wgpu"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
 bytemuck = "1.25.2"
-ltx-core = { version = "0.1.0", path = "../ltx-core" }
+ltx-core = { version = "0.2.0", path = "../ltx-core" }
 half = "2.7.1"
 pollster = "1.0.1"
 wgpu = "30.0.1"

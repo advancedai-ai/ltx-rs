@@ -891,7 +891,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "ltx-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "ltx-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "half",
  "memmap2",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "ltx-cpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ltx-core",
  "rayon",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "ltx-cuda"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cudarc",
  "half",
@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "ltx-metal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "half",
@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "ltx-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "half",
  "ltx-core",
@@ -965,7 +965,7 @@ dependencies = [
 
 [[package]]
 name = "ltx-text"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "half",
  "ltx-core",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "ltx-wgpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "half",
