@@ -1,0 +1,133 @@
+# Release: build the `ltx` binary with the native Metal backend on a
+# GitHub-hosted macOS runner and publish it as a GitHub Release asset.
+#
+# Triggers: pushing a tag `v*` (the normal path), or `workflow_dispatch`
+# with a `tag` input (re-run a release for an existing tag, e.g. after a
+# transient runner failure — the release step is idempotent: it uploads
+# the assets to the named release, creating it if it does not exist).
+#
+# macOS arm64 ONLY. There is no Linux/Windows artifact in this release:
+# the Metal backend is a stub off macOS, so a cross-platform binary would
+# not run `--backend metal` anywhere but a Mac.
+#
+# The binary is smoke-tested on the runner BEFORE upload: the exact file
+# that ships must pass `ltx check --backend metal` (all 214 checks) and a
+# synthetic generate. If either fails, nothing is published.
+#
+# What the binary can and cannot do out of the box:
+#   * `ltx check` and `--synthetic` generate work with no weights.
+#   * A real-weights generate needs the LTX-2.5 download (~59-70 GB,
+#     `--model-dir`, private R2 `fv-weights` — no public URL) and ~47 GB+
+#     unified memory, i.e. a 64 GB Mac is recommended. That is stated in
+#     the release notes, not hidden.
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)publish the release for (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+        type: string
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Runner identity
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          sw_vers
+
+      - name: Build ltx-cli with Metal
+        run: cargo build --release -p ltx-cli --features metal --locked
+
+      - name: The shipped binary is Mach-O arm64
+        run: file target/release/ltx
+
+      # Smoke-test the EXACT binary that will be uploaded. Both steps must
+      # pass or the job fails here and nothing is published.
+      - name: Smoke test — ltx check --backend metal (214 checks)
+        run: ./target/release/ltx check --backend metal
+
+      - name: Smoke test — synthetic generate on Metal
+        run: |
+          ./target/release/ltx generate \
+            --prompt 'a fox in a meadow' \
+            --synthetic --backend metal --out out
+          ls -la out.y4m out.wav
+
+      - name: Stage release assets
+        id: stage
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          BIN="ltx-${VERSION}-macos-arm64"
+          cp target/release/ltx "$BIN"
+          shasum -a 256 "$BIN" > "${BIN}.sha256"
+          ls -la "$BIN" "${BIN}.sha256"
+          cat "${BIN}.sha256"
+
+      - name: Release notes
+        run: |
+          cat > NOTES.md <<EOF
+          ## ltx ${{ steps.stage.outputs.tag }} — native Metal binary (macOS Apple Silicon)
+          
+          \`ltx-${{ steps.stage.outputs.version }}-macos-arm64\` is the \`ltx\` CLI built with the native Metal backend (\`--features metal\`), for Apple Silicon Macs only. There is no Linux/Windows binary in this release — the Metal backend is a stub off macOS.
+          
+          ### Install
+          
+          \`\`\`sh
+          curl -L -o ltx https://github.com/zaitrarrio/ltx-rs/releases/download/${{ steps.stage.outputs.tag }}/ltx-${{ steps.stage.outputs.version }}-macos-arm64
+          chmod +x ltx
+          \`\`\`
+          
+          Verify the download against \`ltx-${{ steps.stage.outputs.version }}-macos-arm64.sha256\`.
+          
+          ### Works out of the box
+          
+          \`\`\`sh
+          ./ltx check --backend metal
+          ./ltx generate --prompt 'a fox in a meadow' --synthetic --backend metal
+          \`\`\`
+          
+          The binary was smoke-tested this way on the release runner before upload: all 214 \`ltx check\` checks pass and the synthetic generate writes a clip (\`out.y4m\`) and audio (\`out.wav\`).
+          
+          ### Real-weights generate — read before downloading weights
+          
+          A real video needs the Lightricks LTX-2.5 download (\`--model-dir\`): ~70 GB on disk with the bf16 text encoder, ~59 GB with the fp8 one, from the private R2 \`fv-weights\` bucket (no public URL — downloads need presigned URLs). It also needs ~47 GB+ of unified memory — a 64 GB Mac is recommended. Quantized \`--weights int4/mxfp8\` with the fp8 text encoder lowers that, but no real-weights Metal run has been measured yet.
+          EOF
+          cat NOTES.md
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.stage.outputs.tag }}
+          name: ltx ${{ steps.stage.outputs.tag }}
+          body_path: NOTES.md
+          files: |
+            ltx-${{ steps.stage.outputs.version }}-macos-arm64
+            ltx-${{ steps.stage.outputs.version }}-macos-arm64.sha256
+          fail_on_unmatched_files: true
