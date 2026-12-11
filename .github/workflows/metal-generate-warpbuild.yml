@@ -1,0 +1,176 @@
+# Real-weights LTX-2.5 clip on a WarpBuild Mac (Metal).
+#
+# The weights are ltx-rs's stored int4 / int8 trees (`ltx quantize`,
+# zaitrarrio/ltx-rs#11), published in R2 `fv-weights` as
+# weights/ltx25-int{4,8}/<rev>/: everything a distilled `ltx generate
+# --model-dir <tree>` reads, 31 / 40 GB instead of ltx25's 125 GB. They
+# come through a presigned plan made in one step from the R2 secrets
+# (R2_KEY_ID, R2_KEY_SECRET, R2_ENDPOINT), fetched with weights-rs's
+# `weights plan`; nothing else sees a key. The int4 tree fits the 28 GB Mac
+# with the text encoder read per prompt (LTX_TEXT_RESIDENT=0).
+#
+# The persistent runner keeps the disk (weights, build) per branch, so a
+# second run skips the download; a run started while the previous one's
+# disk is still being saved gets a fresh one.
+name: metal-generate-warpbuild
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Prompt"
+        required: false
+        default: "a red fox trotting through fresh snow at dawn, soft light, the crunch of its steps"
+        type: string
+      tree:
+        description: "Stored weight tree"
+        required: false
+        default: "ltx25-int4"
+        type: choice
+        options: ["ltx25-int4", "ltx25-int8"]
+      size:
+        description: "WIDTHxHEIGHTxFRAMES (multiples of 32; frames 8k+1)"
+        required: false
+        default: "832x480x49"
+        type: string
+      ref:
+        description: "ltx-rs source to build: a ref of zaitrarrio/ltx-rs (default: PR #11, the stored-weights loader)"
+        required: false
+        default: "refs/pull/11/head"
+        type: string
+      variants:
+        description: "Extra runs, '|'-separated; each is [ENV=V ...] [flags] added to the base command. Empty: one run"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: metal-generate-warpbuild
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: "warp-macos-26-arm64-12x;persistent.key=ltx-weights;persistent.ref=${{ github.ref }};persistent.repo=${{ github.repository }};persistent.persist=always"
+    timeout-minutes: 240
+    env:
+      W: ${{ github.workspace }}/../ltxw
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../ltx-target
+      SRC: ${{ github.workspace }}/../ltx-src
+      TREE: ${{ inputs.tree }}
+      TREE_REV: 7f997a5-20261211
+      PROMPT: ${{ inputs.prompt }}
+      SIZE: ${{ inputs.size }}
+      REF: ${{ inputs.ref }}
+      VARIANTS: ${{ inputs.variants }}
+    steps:
+      - name: Runner
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.memsize
+          sw_vers
+          echo "persistent disk key: ${WARPBUILD_SNAPSHOT_KEY:-<fresh disk>}"
+          mkdir -p "$W" && df -h "$W" && du -sh "$W"/* 2>/dev/null || true
+
+      - name: Source (zaitrarrio/ltx-rs ${{ inputs.ref }})
+        run: |
+          set -euo pipefail
+          [ -d "$SRC/.git" ] || git init -q "$SRC"
+          cd "$SRC"
+          git fetch -q --depth 1 https://github.com/zaitrarrio/ltx-rs "$REF"
+          git checkout -q --force FETCH_HEAD
+          git log --oneline -1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build with Metal
+        working-directory: ${{ github.workspace }}/../ltx-src
+        run: cargo build --release -p ltx-cli --features metal --locked
+
+      - name: Metal conformance check
+        run: |
+          set -o pipefail
+          "$CARGO_TARGET_DIR/release/ltx" check --backend metal 2>&1 | tail -5
+
+      - name: Presigned plan (R2 credentials stay in this step)
+        env:
+          R2_KEY_ID: ${{ secrets.R2_KEY_ID }}
+          R2_KEY_SECRET: ${{ secrets.R2_KEY_SECRET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT || vars.R2_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          for v in R2_KEY_ID R2_KEY_SECRET R2_ENDPOINT; do
+            [ -n "${!v}" ] || { echo "missing $v (repository secret)"; exit 1; }
+          done
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q boto3
+          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import os, boto3
+          from botocore.config import Config
+          s3 = boto3.client("s3", endpoint_url=os.environ["R2_ENDPOINT"],
+              aws_access_key_id=os.environ["R2_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_KEY_SECRET"],
+              region_name="auto", config=Config(signature_version="s3v4"))
+          tree, rev, w = os.environ["TREE"], os.environ["TREE_REV"], os.environ["W"]
+          pre = f"weights/{tree}/{rev}/"
+          n = size = 0
+          with open(f"{os.environ['RUNNER_TEMP']}/tree.plan", "w") as f:
+              for page in s3.get_paginator("list_objects_v2").paginate(Bucket="fv-weights", Prefix=pre):
+                  for o in page.get("Contents", []):
+                      u = s3.generate_presigned_url("get_object",
+                          Params={"Bucket": "fv-weights", "Key": o["Key"]}, ExpiresIn=8 * 3600)
+                      f.write(f"{u} {o['Size']} {w}/{tree}/{o['Key'][len(pre):]}\n")
+                      n += 1; size += o["Size"]
+          assert n, f"nothing under {pre}"
+          print(f"plan: {tree}@{rev}, {n} files, {size / 1e9:.2f} GB")
+          PY
+
+      - name: Fetch weights (skips what the persistent disk already has)
+        run: |
+          set -euo pipefail
+          if [ ! -x "$W/bin/weights" ]; then
+            mkdir -p "$W/bin"
+            curl -fsSL https://github.com/zaitrarrio/weights-rs/releases/download/v0.3.0/weights-0.3.0-aarch64-apple-darwin.tar.gz \
+              | tar -xz -C "$W/bin" --strip-components 1
+            "$W/bin/weights" --version
+          fi
+          "$W/bin/weights" plan "$RUNNER_TEMP/tree.plan" -j 32 --progress 30
+          rm -f "$RUNNER_TEMP/tree.plan"
+          cd "$W/$TREE" && shasum -a 256 -c --quiet sha256.txt && echo "sha256 ok"
+          du -sh "$W/$TREE"; df -h "$W"
+
+      - name: Generate (Metal)
+        run: |
+          set -euo pipefail
+          IFS=x read -r WD HT FR <<< "$SIZE"
+          IFS='|' read -r -a runs <<< "${VARIANTS:- }"
+          k=0; fail=0
+          for v in "${runs[@]}"; do
+            k=$((k + 1)); envs=(LTX_TEXT_RESIDENT=0); flags=()
+            for w in $v; do
+              if [[ ${#flags[@]} -eq 0 && $w =~ ^[A-Z0-9_]+= ]]; then envs+=("$w"); else flags+=("$w"); fi
+            done
+            echo "== run $k: env ${envs[*]} flags ${flags[*]:-}" | tee -a generate-log.txt
+            /usr/bin/time -l env "${envs[@]}" "$CARGO_TARGET_DIR/release/ltx" generate --backend metal \
+              --model-dir "$W/$TREE" --width "$WD" --height "$HT" --frames "$FR" --seed 7 \
+              --prompt "$PROMPT" ${flags[@]+"${flags[@]}"} --out "out-$k" 2>&1 | tee -a generate-log.txt \
+              || { echo "run $k failed"; fail=1; }
+            [ -f "out-$k.y4m" ] && ffmpeg -loglevel error -y -i "out-$k.y4m" -i "out-$k.wav" \
+              -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac "out-$k.mp4" || true
+          done
+          ls -l out-* || true
+          exit $fail
+
+      - name: Upload clip
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx-metal-${{ github.run_number }}-${{ inputs.tree }}-${{ inputs.size }}
+          path: |
+            out-*.y4m
+            out-*.wav
+            out-*.mp4
+            generate-log.txt
+          if-no-files-found: warn
+          retention-days: 30
