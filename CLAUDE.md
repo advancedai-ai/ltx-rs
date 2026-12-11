@@ -215,6 +215,13 @@ State and invariants only; the reasoning is in `docs/design.md`.
   unless pinned) onto `/w/<TREE>` with weights-rs's `weights plan -j 32`
   before READY, curl per file if that fails; with `/workspace/weights`
   mounted the boot uses the volume (`scripts/runpod/README.md`).
+- `ltx weights [status|fetch|verify|list]` is weights-rs's `trees` command
+  over `crates/ltx-cli/src/weights.tsv` (trees `ltx25`, `ltx25-extras`,
+  `ltx25-dev` and the LoRA trees at the revisions R2 was published from;
+  recipes `distilled`, `two-stage`, `full`, `extras`, `dfr`, `hdr`, `slowmo`,
+  `ingredients`). Trees land at `DIR/<tree>/` with a `.weights.tsv` record,
+  so `DIR/ltx25-extras` sits where `component_dir` looks; R2 only through a
+  presigned plan. The Lightricks repos are gated (`HF_TOKEN`).
 - Tests: `cargo test --workspace` (WebGPU on lavapipe:
   `mesa-vulkan-drivers`, `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`,
   `LTX_ALLOW_SOFTWARE=1`); the CUDA compile test needs libnvrtc on

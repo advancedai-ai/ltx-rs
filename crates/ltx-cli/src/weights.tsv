@@ -1,0 +1,28 @@
+# ltx's weight trees for `ltx weights` (weights-rs `trees`; format in its README).
+# tree NAME HUB HUB_REV R2_REV GLOBS…: DIR/NAME/ holds the files; the Hub at
+# HUB_REV (Lightricks' repos are gated: accept the licence on the Hub and set
+# HF_TOKEN), or R2's fv-weights/weights/NAME/R2_REV/ through a presigned plan.
+# Revisions are the ones the R2 trees were published from (fastvideo-rs
+# scripts/gpu/weights-revisions.tsv). Runs read --model-dir DIR/ltx25; the
+# extras are found beside it (DIR/ltx25-extras, `models::component_dir`).
+
+tree ltx25  Lightricks/LTX-2.5-Diffusers  426936f8b22dc28e4def61e515478b0b7e4a53cc  426936f8b22dc28e4def61e515478b0b7e4a53cc  model_index.json tokenizer/* text_encoder/model-* text_encoder/*.json connectors/* transformer/* vae/* audio_vae/* vocoder/* latent_upsampler/*
+note ltx25  the distilled bundle: --model-dir DIR/ltx25 (latent_upsampler/ is --two-stage's).
+tree ltx25-extras  Lightricks/LTX-2.5-Diffusers  426936f8b22dc28e4def61e515478b0b7e4a53cc  426936f8b22dc28e4def61e515478b0b7e4a53cc  duration_head/* diffusion_decoder/* temporal_latent_upsampler/* prompt_enhancer/* processor/*
+note ltx25-extras  duration head, prompt enhancer, diffusion decoder, temporal upsampler: found beside --model-dir (--extras-dir).
+tree ltx25-dev  Lightricks/LTX-2.5-Diffusers  426936f8b22dc28e4def61e515478b0b7e4a53cc  426936f8b22dc28e4def61e515478b0b7e4a53cc  transformer_full/*
+note ltx25-dev  the full (SFT) transformer: --transformer-dir DIR/ltx25-dev/transformer_full (--recipe full).
+tree ltx25-ic-lora-upscaler  Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler  0d85601add8298d431507144d370c9aa00ac7863  0d85601add8298d431507144d370c9aa00ac7863  *.safetensors
+note ltx25-ic-lora-upscaler  DFR's detailing IC-LoRA: ltx dfr --lora DIR/ltx25-ic-lora-upscaler/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors:0.5
+tree ltx25-ic-lora-hdr  Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR  d634dfb62a077b528a6e68ec5c8fd5d6cee88142  d634dfb62a077b528a6e68ec5c8fd5d6cee88142  *.safetensors
+tree ltx25-lora-slowmo  Lightricks/LTX-2.5-22b-LoRA-Slow-Motion-Control  68f4fab435f82f6bfdd404f2ea398b773db076d7  68f4fab435f82f6bfdd404f2ea398b773db076d7  *.safetensors
+tree ltx25-ic-lora-ingredients  Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients  12040e4091ac2008d3906a594e31a7fb1ab9d546  12040e4091ac2008d3906a594e31a7fb1ab9d546  *.safetensors
+
+variant distilled    ltx25
+variant two-stage    ltx25
+variant full         ltx25 ltx25-dev
+variant extras       ltx25 ltx25-extras
+variant dfr          ltx25 ltx25-extras:temporal_latent_upsampler ltx25-ic-lora-upscaler
+variant hdr          ltx25 ltx25-ic-lora-hdr
+variant slowmo       ltx25 ltx25-lora-slowmo
+variant ingredients  ltx25 ltx25-ic-lora-ingredients
