@@ -210,8 +210,11 @@ State and invariants only; the reasoning is in `docs/design.md`.
 - Weights live in R2 (`fv-weights`) / the EU volume per fastvideo-rs's
   rules (add-only, sha256-verified); large downloads need the owner's
   approval. A RunPod pod without the volume (`scripts/runpod/pod.py GPU - -
-  …`: no volume, any data centre) fetches the `LTX_R2="TREE[@REV][:SUB,…]
-  …"` trees from `fv-weights/weights/<TREE>/` (the newest revision folder
+  …`: no volume, any data centre) runs the binary's own `ltx weights
+  fetch $LTX_WEIGHTS --dir /w --plan …` before READY (`-v RECIPE`, `--tree
+  …`; R2 through a plan of the table's pins presigned by `make_boot.py`,
+  `scripts/weights/plan.py`), and for trees no table names fetches the
+  `LTX_R2="TREE[@REV][:SUB,…] …"` trees from `fv-weights/weights/<TREE>/` (the newest revision folder
   unless pinned) onto `/w/<TREE>` with weights-rs's `weights plan -j 32`
   before READY, curl per file if that fails; with `/workspace/weights`
   mounted the boot uses the volume (`scripts/runpod/README.md`).

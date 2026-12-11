@@ -17,8 +17,19 @@ R2 credentials: `CLOUDFLARE_API_KEY` plus `CLOUDFLARE_ACCOUNT_ID` /
 The binary lands at `/w/ltx`, the tree at `/w/ltx25`. A command ends the
 pod with `terminate`; `LTX_POD_HOURS` (default 4) is the backstop.
 
-Without the volume, name the trees for R2 and pass `-` for the volume and
-the data centre (no `dataCenterId`: any data centre with stock):
+Without the volume, name what the run needs as `ltx weights fetch`
+arguments and pass `-` for the volume and the data centre (no
+`dataCenterId`: any data centre with stock):
+
+    LTX_WEIGHTS="-v distilled --tree ltx25-extras" \
+      python3 scripts/runpod/make_boot.py ltx-bin > start.txt
+
+The boot runs the uploaded binary's own `/w/ltx weights fetch ARGS --dir /w
+--plan /root/plan.json -j 32` before READY (once more if it fails: it
+resumes), then `ltx weights ARGS` prints the state; `make_boot.py` presigns
+(8 h) the R2 trees the table pins for those names (`scripts/weights/plan.py`)
+and the rest comes from the Hub (the Lightricks repos are gated). Trees no
+table names go through `LTX_R2`:
 
     LTX_R2="ltx25:transformer,text_encoder,connectors,vae,audio_vae,vocoder,tokenizer,model_index.json ltx25-extras" \
       python3 scripts/runpod/make_boot.py ltx-bin > start.txt
@@ -33,6 +44,7 @@ READY and logs the size and seconds. `TREE@REV` pins a revision; without
 it the revision folder with the newest object is taken (a folder that only
 wraps one more folder is a nested tree: `ltx25/text_encoder_fp8`).
 `TREE:SUB,…` keeps only those top-level entries. With `/workspace/weights`
-mounted the boot uses the volume as above and ignores `LTX_R2`.
+mounted the boot uses the volume as above and ignores `LTX_R2` and
+`LTX_WEIGHTS`.
 `make_boot.py … --dry-run` writes `/tmp/ltx-runpod-boot.sh` and prints the
 plan's keys and paths without uploading anything.
