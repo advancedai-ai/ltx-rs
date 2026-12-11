@@ -42,6 +42,15 @@ pub(crate) enum BackendKind {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// The weights each recipe needs: what is on disk (`status`), `fetch`
+    /// from the Hub or R2 (a presigned plan), `verify`, `list`. Trees land at
+    /// DIR/<tree>/ (`--dir`, else $WEIGHTS_DIR, else ./weights); `ltx weights
+    /// --help` for the flags.
+    #[command(disable_help_flag = true)]
+    Weights {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Every op (and the tiny models) on a backend against the CPU reference.
     Check {
         #[arg(long, value_enum, default_value = "auto")]
@@ -426,6 +435,10 @@ fn plan(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Weights { args } => {
+            let table = weights::trees::Table::parse(include_str!("weights.tsv"))?;
+            std::process::exit(weights::trees::run("ltx", &args, &table)?);
+        }
         Cmd::Check {
             backend,
             ops,
@@ -733,4 +746,18 @@ fn vae_bench<B: Backend>(be: &B, dir: &Path, dump: &Path, repeat: usize) -> Resu
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod weights_table {
+    #[test]
+    fn parses_and_every_recipe_takes_the_bundle() {
+        let t = weights::trees::Table::parse(include_str!("weights.tsv")).unwrap();
+        for (v, wants) in &t.variants {
+            assert!(
+                wants.iter().any(|w| w.tree == "ltx25" && w.only.is_empty()),
+                "{v}"
+            );
+        }
+    }
 }
