@@ -18,8 +18,16 @@ uploading `<run>/out/N.log` after each (rr.py out N). The boot log is
 env (`terminate` below, which first uploads the command's output so far), and
 `LTX_POD_HOURS` (default 4) arms a backstop that does the same.
 
-A pod without the volume (pod.py VOLUME `-`) gets its weights from R2:
-`LTX_R2="TREE[@REV][:SUB,SUB] ..."` names `fv-weights` trees, and the boot
+A pod without the volume (pod.py VOLUME `-`) gets its weights with the
+engine's own command: `LTX_WEIGHTS="-v RECIPE [--tree TREE[:GLOB,…]] ..."`
+are the arguments of `ltx weights fetch`, run on the pod as `/w/ltx weights
+fetch ARGS --dir /w --plan /root/plan.json -j 32` before READY (once more if
+it fails: it resumes), then `ltx weights ARGS` prints the state. The plan
+presigns (8 h) the R2 trees the table pins for those names
+(scripts/weights/plan.py); trees with no R2 copy come from the Hub (the
+Lightricks repos are gated: keep their trees on R2). The table is
+`LTX_WEIGHTS_TABLE` (default ltx's). Trees no table names come from
+`LTX_R2="TREE[@REV][:SUB,SUB] ..."` (`fv-weights` trees), and the boot
 fetches them onto the container disk at /w/<TREE>/<path> with weights-rs's
 `weights plan` (`-j 32`; curl per file when the CLI fails) before READY.
 TREE is the folder under `weights/` (a nested one such as
@@ -101,8 +109,25 @@ if plan:
     except Exception:
         wbin_url, wbin_from = (WURL or None), WURL
     print("weights CLI: " + (wbin_from if wbin_url else "none (curl per file)"), file=sys.stderr)
+# The engine's own `weights fetch`: LTX_WEIGHTS holds its arguments (-v RECIPE,
+# --tree TREE[:GLOB,…]) against LTX_WEIGHTS_TABLE (default ltx's table); its R2
+# trees come through a presigned plan, the rest from the Hub. It runs after the
+# binary and any LTX_R2 trees.
+wargs = os.environ.get("LTX_WEIGHTS", "").split()
+fetch = []
+if wargs:
+    import importlib.util, json
+    spec = importlib.util.spec_from_file_location("wplan", os.path.join(os.path.dirname(__file__), "..", "weights", "plan.py"))
+    wplan = importlib.util.module_from_spec(spec); spec.loader.exec_module(wplan)
+    tplan = wplan.table_plan(s3, os.environ.get("LTX_WEIGHTS_TABLE", wplan.TABLE), wargs, hours=8)
+    a = " ".join(shlex.quote(x) for x in wargs)
+    wf = f"/w/ltx weights fetch {a} --dir /w --plan /root/plan.json -j 32 --progress 30"
+    fetch = ["(umask 077; cat > /root/plan.json) <<'EOF3'", json.dumps(tplan), "EOF3", "T0=$(date +%s)",
+             # A second run fetches only what the first left (ranges are recorded).
+             f"{wf} || {{ echo 'weights fetch failed: once more'; {wf}; }} || echo 'FAILED weights fetch'",
+             f'/w/ltx weights {a} --dir /w; echo "weights fetch in $(( $(date +%s) - T0 ))s"']
 # With the volume: link its trees and stage; without it: fetch the LTX_R2 trees.
-r2_fetch = ["echo 'no volume and no LTX_R2 trees: /w holds only the binary'"]
+r2_fetch = [] if fetch else ["echo 'no volume, no LTX_R2 trees and no LTX_WEIGHTS: /w holds only the binary'"]
 if plan:
     trees = " ".join(sorted({shlex.quote(d.split("/")[2]) for _, _, d in plan}))
     r2_fetch = (["cat > /root/r2-plan.txt <<'EOF2'"] + [f"{get('fv-weights', k, 8 * 3600)} {z} {d}" for k, z, d in plan]
@@ -161,7 +186,7 @@ L = ["#!/bin/bash", "set -u", "LOG=/root/boot.log", "exec >>$LOG 2>&1",
      "if [ -n \"$VOL\" ]; then",
      ":"] + [f"stage {item.split(':')[0]} {' '.join(item.split(':')[1].split(',')) if ':' in item else ''}".rstrip()
              for item in os.environ.get("LTX_STAGE", "").split()] + [
-     "else"] + r2_fetch + ["fi",
+     "else"] + r2_fetch + fetch + ["fi",
      'up $LOG "$LOGPUT"', "echo READY",
      "CMD=(" + " ".join(shlex.quote(get(B, f"{run}/cmd/{i}.sh")) for i in range(1, N + 1)) + ")",
      "OUT=(" + " ".join(shlex.quote(put(f"{run}/out/{i}.log")) for i in range(1, N + 1)) + ")",
@@ -176,6 +201,8 @@ open(path, "w").write("\n".join(L) + "\n")
 if dry:
     for k, z, d in plan:
         print(f"{k} {z} {d}", file=sys.stderr)
+    if wargs:
+        print(f"weights fetch {' '.join(wargs)}: {len(tplan)} keys in the plan", file=sys.stderr)
     print(f"dry run: {path} written, nothing uploaded", file=sys.stderr)
     sys.exit(0)
 s3.upload_file(path, B, run + "/boot.sh")
