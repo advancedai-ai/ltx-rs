@@ -15,7 +15,7 @@ ltx-wgpu = { version = "0.2.0", path = "../ltx-wgpu", optional = true }
 ltx-metal = { version = "0.2.0", path = "../ltx-metal", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde_json = "1.0.154"
-weights = { git = "https://github.com/zaitrarrio/weights-rs", rev = "ed0ef1326dca2a9010e456a0522be637d9ed3730" }
+weights = { git = "https://github.com/zaitrarrio/weights-rs", rev = "3d87488051611aa268d7e1d77f543d246711492d" }
 
 [features]
 default = ["wgpu", "metal"]
