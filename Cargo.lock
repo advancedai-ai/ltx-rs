@@ -2432,7 +2432,7 @@ dependencies = [
 [[package]]
 name = "weights"
 version = "0.1.0"
-source = "git+https://github.com/zaitrarrio/weights-rs?rev=ed0ef1326dca2a9010e456a0522be637d9ed3730#ed0ef1326dca2a9010e456a0522be637d9ed3730"
+source = "git+https://github.com/zaitrarrio/weights-rs?rev=3d87488051611aa268d7e1d77f543d246711492d#3d87488051611aa268d7e1d77f543d246711492d"
 dependencies = [
  "anyhow",
  "libc",
